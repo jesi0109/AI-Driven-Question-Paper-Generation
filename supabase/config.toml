@@ -1,0 +1,4 @@
+project_id = "dvrqmnwgkwdvckwczcqv"
+
+[functions.generate-questions]
+verify_jwt = false
