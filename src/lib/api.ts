@@ -117,18 +117,24 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
       headers,
     });
 
+    const responseText = await response.text();
+
     if (!response.ok) {
       let errorMessage = 'Something went wrong';
       try {
-        const error = await response.json();
+        const error = JSON.parse(responseText);
         errorMessage = error.error || errorMessage;
-      } catch (e) {
-        errorMessage = await response.text() || errorMessage;
+      } catch {
+        errorMessage = responseText || errorMessage;
       }
       throw new Error(errorMessage);
     }
 
-    return response.json();
+    try {
+      return JSON.parse(responseText);
+    } catch {
+      return responseText;
+    }
   } catch (err: any) {
     console.error(`API Fetch Error (${endpoint}):`, err);
     throw err;

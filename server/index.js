@@ -330,6 +330,18 @@ app.post('/api/youtube-lectures', authenticateToken, async (req, res) => {
   res.json({ id: data.id, message: 'Lecture saved' });
 });
 
+app.delete('/api/youtube-lectures/:id', authenticateToken, async (req, res) => {
+  if (req.user.role !== 'teacher') return res.sendStatus(403);
+  const { error } = await supabase
+    .from('youtube_lectures')
+    .delete()
+    .eq('id', req.params.id)
+    .eq('teacher_id', req.user.id);
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ message: 'Deleted' });
+});
+
 // AI Generation Logic
 app.post('/api/generate-questions', authenticateToken, async (req, res) => {
   const { prompt, type, history } = req.body;
