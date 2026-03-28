@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, generateWithGemini } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,6 +52,18 @@ export default function GeneratePaperPage() {
   const [showPreview, setShowPreview] = useState(false);
   const [generatingAnswers, setGeneratingAnswers] = useState(false);
   const [isManualSubject, setIsManualSubject] = useState(false);
+  const [elapsedTime, setElapsedTime] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (generating) {
+      setElapsedTime(0);
+      timerRef.current = setInterval(() => setElapsedTime(t => t + 1), 1000);
+    } else {
+      if (timerRef.current) clearInterval(timerRef.current);
+    }
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  }, [generating]);
 
   const { data: notes = [] } = useQuery({
     queryKey: ["teacher-notes", user?.id],
@@ -89,9 +101,14 @@ export default function GeneratePaperPage() {
       return;
     }
 
-    const syllabusContext = relevantNotes
+    let syllabusContext = relevantNotes
       .map((n: any) => `[${n.unit}${n.chapter ? ` - ${n.chapter}` : ""}]\n${n.syllabus_content || ""}\n${n.extracted_text || ""}`)
       .join("\n\n");
+
+    // Trim syllabus to max 1500 chars for fastest AI processing
+    if (syllabusContext.length > 1500) {
+      syllabusContext = syllabusContext.substring(0, 1500);
+    }
 
     setGenerating(true);
     try {
@@ -101,52 +118,28 @@ export default function GeneratePaperPage() {
       const sectionBMarks = paperType === "unit" ? 8 : 16;
       const totalMarks = paperType === "unit" ? 50 : 100;
 
-      const prompt = `You are an expert exam paper generator. Based on the following syllabus content, generate a ${paperType === "unit" ? "Unit Test" : "Model Exam"} question paper.
-
-SYLLABUS CONTENT:
+      const coMap = selectedUnits.map(u => `${u}→${getCoMapping(u)}`).join(", ");
+      const prompt = `Generate ${paperType === "unit" ? "Unit Test" : "Model Exam"} for "${subject}" from this syllabus:
 ${syllabusContext}
 
-REQUIREMENTS:
-- Subject: ${subject}
-- Selected Units: ${selectedUnits.join(", ")}
+Units: ${selectedUnits.join(", ")} | CO mapping: ${coMap}
+Section A: ${sectionACount}×${sectionAMarks}m (K1,K2 short answers)
+Section B: ${sectionBCount}×${sectionBMarks}m (K3-K6 detailed)${paperType === "model" ? "\nIMPORTANT: Each Section B question MUST have hasChoice=true and choiceText with an alternative question (Either/Or format). Generate exactly 5 questions, each with TWO options." : ""}
 
-SECTION A: ${sectionACount} questions × ${sectionAMarks} marks each
-- Short answer questions (Remember, Understand level)
-- Mix of K1 and K2 levels
+CO MAPPING (STRICTLY FOLLOW):
+Section A: First 3 questions = CO1, remaining questions = CO2
+Section B: First 3 questions = CO1, remaining questions = CO2
 
-SECTION B: ${sectionBCount} questions × ${sectionBMarks} marks each
-${paperType === "model" ? "- Each question must have TWO options (A and B) for choice" : "- Detailed answer questions"}
-- Mix of K3, K4, K5, K6 levels
+JSON format: {"sectionA":[{"number":1,"text":"...","marks":${sectionAMarks},"co":"CO1","bloom":"K1","unit":"Unit 1"}],"sectionB":[{"number":1,"text":"...","marks":${sectionBMarks},"co":"CO1","bloom":"K3","unit":"Unit 1"${paperType === "model" ? ',"hasChoice":true,"choiceText":"..."' : ""}}]}`;
 
-RULES:
-- Questions MUST come from the provided syllabus only
-- Each question must have a CO (Course Outcome) mapping based on unit:
-${selectedUnits.map(u => `  ${u} → ${getCoMapping(u)}`).join("\n")}
-- Each question must have a Bloom's taxonomy level (K1-K6)
-- Ensure balanced difficulty
-- No repeated questions
-- Cover the syllabus comprehensively
+      const result = await generateWithGemini(prompt, "generate");
 
-Return ONLY valid JSON in this exact format:
-{
-  "sectionA": [
-    {"number": 1, "text": "question text", "marks": ${sectionAMarks}, "co": "CO1", "bloom": "K1", "unit": "Unit 1"}
-  ],
-  "sectionB": [
-    {"number": 1, "text": "question text", "marks": ${sectionBMarks}, "co": "CO1", "bloom": "K3", "unit": "Unit 1"${paperType === "model" ? ', "hasChoice": true, "choiceText": "alternative question text"' : ""}}
-  ]
-}`;
-
-      const { result } = await apiFetch('/generate-questions', {
-        method: 'POST',
-        body: JSON.stringify({ prompt, type: "generate" })
-      });
-      
       setPaperData(result);
       setShowPreview(true);
+      toast.success("Question paper generated!");
 
-      // Save to local database
-      await apiFetch('/papers', {
+      // Save to database in background (don't block the UI)
+      apiFetch('/papers', {
         method: 'POST',
         body: JSON.stringify({
           paper_type: paperType,
@@ -159,9 +152,7 @@ Return ONLY valid JSON in this exact format:
           paper_data: result,
           duration: "3 Hours"
         })
-      });
-
-      toast.success("Question paper generated!");
+      }).catch(() => {});
     } catch (err: any) {
       console.error(err);
       toast.error("Failed to generate paper: " + err.message);
@@ -173,36 +164,41 @@ Return ONLY valid JSON in this exact format:
   const generateAnswerKey = async () => {
     if (!paperData) return;
     setGeneratingAnswers(true);
+    const sectionBMarks = paperType === "unit" ? 8 : 16;
     try {
       const relevantNotes = notes.filter((n: any) => n.subject === subject && selectedUnits.includes(n.unit));
-      const syllabusContext = relevantNotes
+      let answerSyllabusCtx = relevantNotes
         .map((n: any) => `[${n.unit}]\n${n.syllabus_content || ""}\n${n.extracted_text || ""}`)
         .join("\n\n");
+      if (answerSyllabusCtx.length > 1500) {
+        answerSyllabusCtx = answerSyllabusCtx.substring(0, 1500);
+      }
 
-      const allQuestions = [
-        ...paperData.sectionA.map(q => `Q${q.number} (${q.marks}m): ${q.text}`),
-        ...paperData.sectionB.map(q => `Q${q.number} (${q.marks}m): ${q.text}${q.hasChoice ? `\nOR\n${q.choiceText}` : ""}`),
-      ].join("\n\n");
+      const partAQuestions = paperData.sectionA.map(q => `Q${q.number}(2m,Section A): ${q.text}`).join("\n");
+      const partBQuestions = paperData.sectionB.map(q => {
+        const num = paperData.sectionA.length + q.number;
+        return `Q${num}(${sectionBMarks}m,Section B): ${q.text}${q.hasChoice ? ` OR ${q.choiceText}` : ""}`;
+      }).join("\n");
 
-      const prompt = `Based on the following syllabus content, provide structured, accurate, exam-oriented answers for all questions.
+      const prompt = `You are an exam answer key generator. Answer ONLY in bullet points.
 
-SYLLABUS:
-${syllabusContext}
+STRICT FORMAT - DO NOT WRITE PARAGRAPHS:
+- PART A questions (Q1 to Q${paperData.sectionA.length}): These are 2-mark questions. Write ONLY 2 to 3 important points. Each point must be 1 short sentence.
+- PART B questions (Q${paperData.sectionA.length + 1} to Q${paperData.sectionA.length + paperData.sectionB.length}): These are ${sectionBMarks}-mark questions. Write ONLY 5 to 6 important points. Each point must be 1 short sentence.
+- Every point MUST start with "• "
+- NO paragraphs, NO long explanations, ONLY bullet points
 
-QUESTIONS:
-${allQuestions}
+PART A (2 marks - give 2-3 points ONLY):
+${partAQuestions}
 
-Provide answers in JSON format:
-{
-  "answers": [
-    {"questionNumber": 1, "section": "A", "answer": "detailed answer text"}
-  ]
-}`;
+PART B (${sectionBMarks} marks - give 5-6 points ONLY):
+${partBQuestions}
 
-      const { result } = await apiFetch('/generate-questions', {
-        method: 'POST',
-        body: JSON.stringify({ prompt, type: "answer" })
-      });
+Syllabus reference: ${answerSyllabusCtx}
+
+Return JSON: {"answers":[{"questionNumber":1,"section":"A","answer":"• point1\\n• point2"},{"questionNumber":${paperData.sectionA.length + 1},"section":"B","answer":"• point1\\n• point2\\n• point3\\n• point4\\n• point5"}]}`;
+
+      const result = await generateWithGemini(prompt, "answer");
       setAnswerKey(result);
       toast.success("Answer key generated!");
     } catch (err: any) {
@@ -219,7 +215,7 @@ Provide answers in JSON format:
           <Button variant="outline" onClick={() => setShowPreview(false)}>← Back</Button>
           <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4 mr-2" />Print</Button>
           <Button onClick={generateAnswerKey} disabled={generatingAnswers} className="gradient-accent text-accent-foreground">
-            {generatingAnswers ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Generating...</> : "Generate Answer Key"}
+            {generatingAnswers ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Generating Answer Key...</> : "Generate Answer Key"}
           </Button>
         </div>
           <QuestionPaperPreview
@@ -387,7 +383,7 @@ Provide answers in JSON format:
           </div>
 
           <Button onClick={generatePaper} disabled={generating} className="w-full gradient-primary text-primary-foreground">
-            {generating ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Generating Paper...</> : "Generate Question Paper"}
+            {generating ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Generating Paper... ({elapsedTime}s)</> : "Generate Question Paper"}
           </Button>
         </CardContent>
       </Card>

@@ -36,6 +36,12 @@ export default function UploadNotesPage() {
       return;
     }
 
+    // Client-side file size check (10MB limit)
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("File too large. Maximum size is 10MB.");
+      return;
+    }
+
     setUploading(true);
     try {
       const formData = new FormData();
@@ -58,8 +64,9 @@ export default function UploadNotesPage() {
         throw new Error(errData.error || "Upload failed");
       }
 
-      await queryClient.invalidateQueries({ queryKey: ["notes"] });
-      await queryClient.invalidateQueries({ queryKey: ["all-notes"] });
+      // Refresh notes list in background
+      queryClient.invalidateQueries({ queryKey: ["notes"] });
+      queryClient.invalidateQueries({ queryKey: ["all-notes"] });
 
       toast.success("Notes uploaded successfully!");
       setFile(null);

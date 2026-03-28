@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { Download, FileText } from "lucide-react";
+import { Download } from "lucide-react";
 import { toast } from "sonner";
 
 interface Question {
@@ -35,6 +35,10 @@ interface Props {
   examDate?: string;
 }
 
+const bc = "1px solid black";
+const cs: React.CSSProperties = { border: bc, padding: "5px 8px", fontSize: "12px", fontWeight: "bold" };
+const cc: React.CSSProperties = { ...cs, textAlign: "center" };
+
 export default function QuestionPaperPreview({
   paperType, subject, subjectCode, collegeName, department, paperData, answerKey,
   semester, academicYear, examTitle, credits, branch, examDate
@@ -42,93 +46,90 @@ export default function QuestionPaperPreview({
   const paperRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
 
-  const today = new Date();
-  const formatDisplayDate = (dateVal?: string) => {
-    if (!dateVal) return today.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
-    const d = new Date(dateVal);
-    // Since type="date" input returns YYYY-MM-DD
-    return d.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const formatDate = (dateVal?: string) => {
+    if (!dateVal) return new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
+    return new Date(dateVal).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
   };
-  const dateStr = formatDisplayDate(examDate);
+
+  const dateStr = formatDate(examDate);
   const totalMarks = paperType === "unit" ? 50 : 100;
   const sectionAMarks = 2;
   const sectionBMarks = paperType === "unit" ? 8 : 16;
+  const sectionATotal = paperData.sectionA.length * sectionAMarks;
+  const sectionBTotal = paperData.sectionB.length * sectionBMarks;
+  const duration = paperType === "unit" ? "1:30 Hrs." : "3:00 Hrs.";
 
   const downloadPDF = async (ref: React.RefObject<HTMLDivElement>, filename: string) => {
     if (!ref.current) return;
-    
     try {
-      // Dynamically load heavy libraries
-      const [jsPDFModule, html2canvasModule]: any = await Promise.all([
-        import("jspdf"),
-        import("html2canvas")
-      ]);
-
+      const [jsPDFModule, html2canvasModule]: any = await Promise.all([import("jspdf"), import("html2canvas")]);
       const jsPDF = jsPDFModule.jsPDF || jsPDFModule.default;
       const html2canvas = html2canvasModule.default || html2canvasModule;
 
-      const canvas = await html2canvas(ref.current, { 
-        scale: 2, 
-        useCORS: true,
-        logging: false,
-        backgroundColor: "#ffffff"
-      });
-      
-      const imgWidth = 210; // A4 width in mm
-      const pageHeight = 297; // A4 height in mm
+      const el = ref.current;
+
+      // Save original styles
+      const origWidth = el.style.width;
+      const origMaxWidth = el.style.maxWidth;
+      const origPadding = el.style.padding;
+      const origShadow = el.style.boxShadow;
+      const origRadius = el.style.borderRadius;
+
+      // Apply A4-like styles for consistent PDF output - fill full A4
+      el.style.width = "820px";
+      el.style.maxWidth = "820px";
+      el.style.padding = "15px 45px";
+      el.style.boxShadow = "none";
+      el.style.borderRadius = "0";
+
+      const canvas = await html2canvas(el, { scale: 2, useCORS: true, logging: false, backgroundColor: "#ffffff" });
+
+      // Restore original styles
+      el.style.width = origWidth;
+      el.style.maxWidth = origMaxWidth;
+      el.style.padding = origPadding;
+      el.style.boxShadow = origShadow;
+      el.style.borderRadius = origRadius;
+
+      const imgWidth = 210;
+      const pageHeight = 297;
       const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      
       const pdf = new jsPDF("p", "mm", "a4");
-      
-      // Use JPEG with compression to reduce file size significantly (e.g., from 10MB to <1MB)
-      const imgData = canvas.toDataURL("image/jpeg", 0.75);
+      const imgData = canvas.toDataURL("image/jpeg", 0.85);
 
-      let heightLeft = imgHeight;
-      let position = 0;
-
-      // Add first page
-      pdf.addImage(imgData, "JPEG", 0, position, imgWidth, imgHeight, undefined, 'FAST');
-      heightLeft -= pageHeight;
-
-      while (heightLeft > 0) {
-        position = heightLeft - imgHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, "JPEG", 0, position, imgWidth, imgHeight, undefined, 'FAST');
-        heightLeft -= pageHeight;
+      // If content fits on one page, use as-is. Otherwise scale to fit one page.
+      const usableHeight = pageHeight - 5; // 5mm bottom margin
+      if (imgHeight <= usableHeight) {
+        pdf.addImage(imgData, "JPEG", 0, 0, imgWidth, imgHeight, undefined, 'FAST');
+      } else {
+        // Scale down to fit on one A4 page
+        const scale = usableHeight / imgHeight;
+        const scaledHeight = imgHeight * scale;
+        pdf.addImage(imgData, "JPEG", 0, 2, imgWidth, scaledHeight, undefined, 'FAST');
       }
-
-      // Sanitize filename: remove spaces/special chars, ensure .pdf extension
-      // This prevents the browser from giving it a generic UUID-like name
-      const safeFilename = filename.trim()
-        .toLowerCase()
-        .replace(/\.pdf$/i, '')           // Remove existing .pdf if any
-        .replace(/[^a-z0-9]/gi, '_')      // Replace special chars with underscore
-        .replace(/_{2,}/g, '_')           // Remove double underscores
-        .substring(0, 100);                // Limit length
-      
-      const finalName = `${safeFilename}.pdf`;
-
-      // Set PDF properties which helps some browsers/download managers
-      pdf.setProperties({
-        title: finalName,
-        subject: `Question Paper for ${subject}`,
-        author: collegeName || 'EduGenius AI',
-        creator: 'EduGenius AI Generator'
-      });
-
-      // Standard download method - most reliable when handled properly
-      pdf.save(finalName);
-
-      toast.success(`Downloaded: ${finalName}`);
+      const safeFilename = filename.trim().toLowerCase().replace(/\.pdf$/i, '').replace(/[^a-z0-9]/gi, '_').replace(/_{2,}/g, '_').substring(0, 100);
+      pdf.save(`${safeFilename}.pdf`);
+      toast.success(`Downloaded: ${safeFilename}.pdf`);
     } catch (error) {
       console.error("PDF Generation Error:", error);
-      toast.error("Failed to generate PDF. You can try the 'Print' button as an alternative.");
+      toast.error("Failed to generate PDF. Try the Print button instead.");
     }
   };
 
+  // Render a question row (no borders, just aligned text)
+  const renderQuestion = (q: Question, displayNum: number) => (
+    <div key={`q-${displayNum}`} style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}>
+      <span style={{ width: "40px", flexShrink: 0, textAlign: "center" }}>{displayNum}</span>
+      <span style={{ flex: 1, paddingRight: "10px" }}>{q.text}</span>
+      <span style={{ width: "55px", flexShrink: 0, textAlign: "center" }}>{q.marks}.0</span>
+      <span style={{ width: "50px", flexShrink: 0, textAlign: "center" }}>{q.co}</span>
+      <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom.replace("K", "")}</span>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
-      {/* Question Paper */}
+      {/* Download buttons */}
       <div className="no-print flex gap-2 flex-wrap">
         <Button onClick={() => downloadPDF(paperRef, `${subject}_${paperType}_paper.pdf`)} variant="outline">
           <Download className="h-4 w-4 mr-2" /> Download Paper PDF
@@ -140,170 +141,229 @@ export default function QuestionPaperPreview({
         )}
       </div>
 
-      <div ref={paperRef} className="bg-card p-4 sm:p-8 rounded-lg shadow-card max-w-5xl mx-auto" style={{ fontFamily: "serif" }}>
-        {/* Professional Header - Table Based for html2canvas compatibility */}
-        <div className="flex justify-between text-xs mb-1">
-          <p>Register No. : ...............................................</p>
-          <p>Name: ...............................................</p>
+      {/* Question Paper */}
+      <div ref={paperRef} data-paper className="bg-white text-black p-6 sm:p-10 rounded-lg shadow-card max-w-4xl mx-auto" style={{ fontFamily: "Times New Roman, serif", lineHeight: 1.5 }}>
+
+        {/* Register No / Name */}
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px", fontSize: "12px" }}>
+          <span>Register No. .................................</span>
+          <span>Name .................................................</span>
         </div>
 
-        <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid black", marginBottom: "1.5rem" }}>
+        {/* Header Table */}
+        <table style={{ width: "100%", borderCollapse: "collapse", border: "2px solid black" }}>
           <tbody>
+            {/* Row 1: Logo + College Name */}
             <tr>
-              <td style={{ width: "15%", border: "1px solid black", padding: "0.5rem" }} className="text-center align-middle">
-                <div className="h-16 flex items-center justify-center overflow-hidden">
-                  <img src="/college-logo.png" alt="College Logo" className="max-h-full max-w-full object-contain" />
-                </div>
+              <td rowSpan={2} style={{ ...cc, width: "12%" }}>
+                <img src="/college-logo.png" alt="Logo" style={{ maxHeight: "55px", maxWidth: "55px", objectFit: "contain" }} />
               </td>
-              <td style={{ width: "85%", border: "1px solid black", padding: "0.5rem" }} className="text-center align-middle">
-                <h1 className="text-xl font-bold uppercase">{collegeName || "ADHIYAMAAN COLLEGE OF ENGINEERING (AUTONOMOUS)"}</h1>
-              </td>
-            </tr>
-            <tr>
-              <td colSpan={2} style={{ border: "1px solid black", padding: 0 }}>
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                  <tbody>
-                    <tr>
-                      <td style={{ width: "45%", borderRight: "1px solid black", borderBottom: "1px solid black", padding: "0.5rem" }} className="text-center align-middle">
-                        <h2 className="text-lg font-bold">Question Paper</h2>
-                      </td>
-                      <td style={{ width: "55%", borderBottom: "1px solid black", padding: "0.5rem" }} className="text-center align-middle">
-                        <h2 className="text-sm font-bold uppercase">{branch || department || "CSE"}</h2>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td style={{ width: "45%", borderRight: "1px solid black", borderBottom: "1px solid black", padding: "0.5rem" }} className="text-center align-middle text-sm font-bold">
-                        {branch || "B. E. COMPUTER SCIENCE ENGINEERING"}
-                      </td>
-                      <td style={{ width: "55%", borderBottom: "1px solid black", padding: "0.5rem" }} className="text-center align-middle text-sm font-bold uppercase">
-                        DEPARTMENT OF {department || branch || "COMPUTER SCIENCE ENGINEERING"}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td style={{ width: "45%", borderRight: "1px solid black", borderBottom: "1px solid black", padding: "0.5rem" }} className="text-center align-middle text-sm font-bold">
-                        Semester {semester || "7A"}
-                      </td>
-                      <td style={{ width: "55%", borderBottom: "1px solid black", padding: "0.5rem" }} className="text-center align-middle text-sm font-bold">
-                        Academic Year: {academicYear || "2025-26"}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+              <td colSpan={5} style={{ ...cc, fontSize: "15px" }}>
+                {collegeName || "Adhiyamaan College of Engineering (Autonomous)"}
               </td>
             </tr>
+            {/* Row 2: Question Paper | CSE + Department */}
             <tr>
-              <td colSpan={2} style={{ border: "1px solid black", padding: 0 }}>
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                  <tbody>
-                    <tr>
-                      <td style={{ width: "25%", borderRight: "1px solid black", borderBottom: "1px solid black", padding: "0.5rem" }} className="align-middle">
-                        <p className="text-[10px] font-bold">Course Code: {subjectCode || "722CIE01"}</p>
-                      </td>
-                      <td style={{ width: "20%", borderRight: "1px solid black", borderBottom: "1px solid black", padding: "0.5rem" }} className="text-center align-middle">
-                        <p className="text-[10px] font-bold">L-T-P Credits: {credits || "3003"}</p>
-                      </td>
-                      <td style={{ width: "55%", borderBottom: "1px solid black", padding: "0.5rem" }} className="text-center align-middle text-sm font-bold uppercase">
-                        Course Name: {subject.toUpperCase()}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td style={{ width: "25%", borderRight: "1px solid black", padding: "0.5rem" }} className="text-center align-middle text-[10px] font-bold uppercase">
-                        Time: 3:00 Hrs.
-                      </td>
-                      <td colSpan={2} style={{ padding: 0 }}>
-                        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                          <tbody>
-                            <tr>
-                              <td style={{ width: "20%", borderRight: "1px solid black", padding: "0.5rem" }} className="text-center align-middle text-[10px] font-bold uppercase">
-                                {examTitle || "CIA II"}
-                              </td>
-                              <td style={{ width: "33%", borderRight: "1px solid black", padding: "0.5rem" }} className="text-center align-middle text-[10px] font-bold">
-                                Date: {dateStr}
-                              </td>
-                              <td style={{ width: "47%", padding: "0.5rem" }} className="text-center align-middle text-[10px] font-bold uppercase">
-                                Maximum Marks: {totalMarks}
-                              </td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+              <td colSpan={2} style={{ ...cc, fontSize: "13px" }}>Question Paper</td>
+              <td colSpan={3} style={{ ...cc, fontSize: "11px" }}>
+                {branch || "CSE"}<br/>
+                DEPARTMENT OF {(department || "COMPUTER SCIENCE ENGINEERING").toUpperCase()}
+              </td>
+            </tr>
+            {/* Row 3: Branch + Semester | Academic Year */}
+            <tr>
+              <td style={{ ...cc, fontSize: "11px" }} colSpan={2}>
+                {branch || "B. E. COMPUTER SCIENCE ENGINEERING"}
+              </td>
+              <td style={{ ...cc, fontSize: "11px" }}>
+                Semester {semester || "8A"}
+              </td>
+              <td colSpan={3} style={{ ...cc, fontSize: "11px" }}>
+                Academic Year: {academicYear || "2025-26"}
+              </td>
+            </tr>
+            {/* Row 4: Course Code | Credits | Course Name */}
+            <tr>
+              <td colSpan={2} style={{ ...cs, fontSize: "11px" }}>
+                Course Code: {subjectCode || "822CSE15"}
+              </td>
+              <td style={{ ...cc, fontSize: "11px" }}>
+                L-T-P Credits: {credits || "3-0-0-3"}
+              </td>
+              <td colSpan={3} style={{ ...cc, fontSize: "11px" }}>
+                Course Name: {subject.toUpperCase()}
+              </td>
+            </tr>
+            {/* Row 5: Time | Exam Title | Date | Max Marks */}
+            <tr>
+              <td colSpan={2} style={{ ...cs, fontSize: "11px" }}>
+                Time: {duration}
+              </td>
+              <td style={{ ...cc, fontSize: "11px" }}>
+                {examTitle || "CIA - II"}
+              </td>
+              <td style={{ ...cc, fontSize: "11px" }}>
+                Date: {dateStr}
+              </td>
+              <td colSpan={2} style={{ ...cc, fontSize: "11px" }}>
+                Maximum Marks: {totalMarks}
               </td>
             </tr>
           </tbody>
         </table>
 
-        {/* Section A */}
-        <div className="mb-6">
-          <h4 className="font-bold text-sm text-center mb-3 uppercase">
-            Section A — ({paperData.sectionA.length} × {sectionAMarks} = {paperData.sectionA.length * sectionAMarks} Marks)
-          </h4>
-          <p className="text-xs text-center mb-3 italic">Answer ALL questions</p>
-          <div className="space-y-2">
-            {paperData.sectionA.map((q) => (
-              <div key={q.number} className="flex text-sm">
-                <span className="w-8 font-semibold shrink-0">{q.number}.</span>
-                <span className="flex-1">{q.text}</span>
-                <span className="shrink-0 ml-2 text-xs font-mono">
-                  {q.co} {q.bloom}
-                </span>
-              </div>
-            ))}
-          </div>
+        {/* Question / No. / Mark / CO / BL header line */}
+        <div style={{ display: "flex", alignItems: "baseline", fontWeight: "bold", fontSize: "14px", padding: "8px 0 4px", marginTop: "15px" }}>
+          <span style={{ width: "40px", textAlign: "center", fontSize: "14px" }}>No.</span>
+          <span style={{ flex: 1, textAlign: "center" }}>Question</span>
+          <span style={{ width: "55px", textAlign: "center", fontSize: "14px" }}>Mark</span>
+          <span style={{ width: "50px", textAlign: "center", fontSize: "14px" }}>CO</span>
+          <span style={{ width: "35px", textAlign: "center", fontSize: "14px" }}>BL</span>
         </div>
 
-        {/* Section B */}
-        <div>
-          <h4 className="font-bold text-sm text-center mb-3 uppercase">
-            Section B — ({paperData.sectionB.length} × {sectionBMarks} = {paperData.sectionB.length * sectionBMarks} Marks)
-          </h4>
-          <p className="text-xs text-center mb-3 italic">
-            {paperType === "model" ? "Answer ALL questions (Choose either A or B)" : "Answer ALL questions"}
-          </p>
-          <div className="space-y-3">
-            {paperData.sectionB.map((q) => (
-              <div key={q.number} className="text-sm">
-                <div className="flex">
-                  <span className="w-8 font-semibold shrink-0">{q.number}.</span>
-                  {q.hasChoice && <span className="font-semibold mr-1">(A)</span>}
-                  <span className="flex-1">{q.text}</span>
-                  <span className="shrink-0 ml-2 text-xs font-mono">
-                    {q.co} {q.bloom}
+        {/* Questions body - no cell borders, clean list */}
+        <div data-questions style={{ padding: "0 4px" }}>
+
+          {/* PART A */}
+          <div style={{ textAlign: "center", fontWeight: "bold", fontSize: "15px", padding: "10px 0 6px" }}>
+            PART - A ({paperData.sectionA.length}*{sectionAMarks}={sectionATotal})
+          </div>
+
+          {paperData.sectionA.map((q) => renderQuestion(q, q.number))}
+
+          {/* PART B */}
+          <div style={{ textAlign: "center", fontWeight: "bold", fontSize: "15px", padding: "10px 0 6px" }}>
+            PART - B ({paperData.sectionB.length}*{sectionBMarks}={sectionBTotal})
+          </div>
+
+          {paperData.sectionB.map((q) => {
+            const displayNum = paperData.sectionA.length + q.number;
+            return (
+              <div key={`b-${q.number}`}>
+                {/* Show (a) label if question has choice */}
+                <div style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}>
+                  <span style={{ width: "40px", flexShrink: 0, textAlign: "center" }}>{displayNum}</span>
+                  <span style={{ flex: 1, paddingRight: "10px" }}>
+                    {q.hasChoice && <strong>(A) </strong>}{q.text}
                   </span>
+                  <span style={{ width: "55px", flexShrink: 0, textAlign: "center" }}>{q.marks}.0</span>
+                  <span style={{ width: "50px", flexShrink: 0, textAlign: "center" }}>{q.co}</span>
+                  <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom.replace("K", "")}</span>
                 </div>
                 {q.hasChoice && q.choiceText && (
-                  <div className="flex mt-1 ml-8">
-                    <span className="text-xs text-center w-full font-bold my-1">OR</span>
-                  </div>
-                )}
-                {q.hasChoice && q.choiceText && (
-                  <div className="flex ml-8">
-                    <span className="font-semibold mr-1">(B)</span>
-                    <span className="flex-1">{q.choiceText}</span>
-                    <span className="shrink-0 ml-2 text-xs font-mono">
-                      {q.co} {q.bloom}
-                    </span>
-                  </div>
+                  <>
+                    <div style={{ textAlign: "center", fontWeight: "bold", fontSize: "12px", padding: "2px 0" }}>OR</div>
+                    <div style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}>
+                      <span style={{ width: "40px", flexShrink: 0 }}></span>
+                      <span style={{ flex: 1, paddingRight: "10px" }}>
+                        <strong>(B) </strong>{q.choiceText}
+                      </span>
+                      <span style={{ width: "55px", flexShrink: 0, textAlign: "center" }}>{q.marks}.0</span>
+                      <span style={{ width: "50px", flexShrink: 0, textAlign: "center" }}>{q.co}</span>
+                      <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom.replace("K", "")}</span>
+                    </div>
+                  </>
                 )}
               </div>
-            ))}
-          </div>
+            );
+          })}
+
         </div>
+
+        <div style={{ height: "20px" }}></div>
+
+        {/* CO: Course Outcomes */}
+        <div style={{ fontSize: "13px", textAlign: "left", lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "break-word", marginLeft: "40px" }}>
+          <p style={{ fontWeight: "bold", marginBottom: "3px" }}>CO: Course Outcomes</p>
+          <p style={{ paddingLeft: "15px", margin: "3px 0" }}>&#8226; CO1: Demonstrate the applications of basic concepts of an algorithm and counting principles in combinatorial mathematics.</p>
+          <p style={{ paddingLeft: "15px", margin: "3px 0" }}>&#8226; CO2: Acquaint with the graph theory concepts which serves as the base for the real time applications in network analysis.</p>
+        </div>
+
+        {/* BL: Blooms Taxonomy Level */}
+        <div style={{ fontSize: "13px", marginTop: "8px", textAlign: "left", lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "break-word", marginLeft: "40px" }}>
+          <p style={{ fontWeight: "bold", marginBottom: "3px" }}>BL: Blooms Taxonomy Level</p>
+          <p style={{ paddingLeft: "15px", margin: "3px 0" }}>K1 –Remembering, K2 –Understanding, K3 –Applying, K4 –Analysing, K5 –Evaluating, K6 –Creating.</p>
+        </div>
+
+        {/* Signature Footer */}
+        <table style={{ width: "100%", borderCollapse: "collapse", border: "2px solid black", marginTop: "15px" }}>
+          <tbody>
+            <tr>
+              <td style={{ ...cc, width: "33%", fontSize: "13px" }}>Prepared By Course-in-Charge</td>
+              <td style={{ ...cc, width: "33%", fontSize: "13px" }}>Verified By DQAC</td>
+              <td style={{ ...cc, width: "34%", fontSize: "13px" }}>Approved By HOD</td>
+            </tr>
+            <tr>
+              <td style={{ border: bc, height: "45px" }}></td>
+              <td style={{ border: bc, height: "45px" }}></td>
+              <td style={{ border: bc, height: "45px" }}></td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       {/* Answer Key */}
       {answerKey && (
-        <div ref={answerRef} className="bg-card p-8 rounded-lg shadow-card max-w-5xl mx-auto" style={{ fontFamily: "serif" }}>
-          <h2 className="text-lg font-bold text-center mb-6 uppercase border-b-2 border-foreground pb-3">Answer Key — {subject}</h2>
-          <div className="space-y-4">
-            {answerKey.answers?.map((a: any, i: number) => (
-              <div key={i} className="text-sm">
-                <p className="font-bold">Q{a.questionNumber} (Section {a.section}):</p>
-                <p className="ml-4 whitespace-pre-wrap">{a.answer}</p>
+        <div ref={answerRef} className="bg-white text-black rounded-lg shadow-card max-w-4xl mx-auto" style={{ fontFamily: "'Segoe UI', 'Inter', sans-serif", padding: 0 }}>
+
+          {/* Header Banner */}
+          <div style={{ background: "linear-gradient(135deg, #1a237e, #283593, #3949ab)", padding: "20px 30px", borderRadius: "8px 8px 0 0", color: "white", textAlign: "center" }}>
+            <h2 style={{ fontSize: "22px", fontWeight: "800", margin: 0, letterSpacing: "1px" }}>ANSWER KEY</h2>
+            <p style={{ fontSize: "15px", margin: "6px 0 0", opacity: 0.9, fontWeight: "500" }}>{subject.toUpperCase()}</p>
+            <p style={{ fontSize: "11px", margin: "4px 0 0", opacity: 0.7 }}>{paperType === "unit" ? "Unit Test" : "Model Exam"} | {paperType === "unit" ? "50" : "100"} Marks</p>
+          </div>
+
+          <div style={{ padding: "20px 25px" }}>
+            {/* Part A Section */}
+            <div style={{ marginBottom: "20px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
+                <div style={{ background: "#e8eaf6", color: "#1a237e", fontWeight: "700", fontSize: "13px", padding: "6px 14px", borderRadius: "20px" }}>PART - A</div>
+                <span style={{ fontSize: "12px", color: "#666" }}>{sectionAMarks} Marks Each | 2-3 Key Points</span>
               </div>
-            ))}
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                {answerKey.answers?.filter((a: any) => a.questionNumber <= paperData.sectionA.length).map((a: any, i: number) => (
+                  <div key={i} style={{ background: "#f8f9ff", border: "1px solid #e0e3f0", borderRadius: "8px", padding: "10px 14px" }}>
+                    <p style={{ fontWeight: "700", fontSize: "12px", color: "#1a237e", marginBottom: "5px" }}>Q{a.questionNumber}</p>
+                    <ul style={{ margin: 0, paddingLeft: "14px", listStyle: "none", fontSize: "11px", lineHeight: 1.6, color: "#333" }}>
+                      {String(a.answer).split("\n").filter((l: string) => l.trim()).map((line: string, j: number) => (
+                        <li key={j} style={{ marginBottom: "2px" }}>
+                          <span style={{ color: "#3949ab", marginRight: "5px" }}>&#9679;</span>
+                          {line.trim().replace(/^[•\-]\s*/, "")}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Part B Section */}
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
+                <div style={{ background: "#e8f5e9", color: "#1b5e20", fontWeight: "700", fontSize: "13px", padding: "6px 14px", borderRadius: "20px" }}>PART - B</div>
+                <span style={{ fontSize: "12px", color: "#666" }}>{sectionBMarks} Marks Each | 5-6 Key Points</span>
+              </div>
+
+              {answerKey.answers?.filter((a: any) => a.questionNumber > paperData.sectionA.length).map((a: any, i: number) => (
+                <div key={i} style={{ background: "#f6fdf6", border: "1px solid #c8e6c9", borderRadius: "8px", padding: "12px 16px", marginBottom: "10px" }}>
+                  <p style={{ fontWeight: "700", fontSize: "13px", color: "#1b5e20", marginBottom: "6px" }}>Q{a.questionNumber}</p>
+                  <ul style={{ margin: 0, paddingLeft: "14px", listStyle: "none", fontSize: "11.5px", lineHeight: 1.7, color: "#333" }}>
+                    {String(a.answer).split("\n").filter((l: string) => l.trim()).map((line: string, j: number) => (
+                      <li key={j} style={{ marginBottom: "3px" }}>
+                        <span style={{ color: "#2e7d32", marginRight: "5px" }}>&#9679;</span>
+                        {line.trim().replace(/^[•\-]\s*/, "")}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+
+            {/* Footer */}
+            <div style={{ textAlign: "center", marginTop: "15px", paddingTop: "10px", borderTop: "1px solid #e0e0e0" }}>
+              <p style={{ fontSize: "10px", color: "#999" }}>Generated by SmartPaper AI | {subject} | {new Date().toLocaleDateString()}</p>
+            </div>
           </div>
         </div>
       )}

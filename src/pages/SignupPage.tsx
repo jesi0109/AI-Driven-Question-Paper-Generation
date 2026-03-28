@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -7,8 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { toast } from "sonner";
-import { GraduationCap, ArrowLeft } from "lucide-react";
+import { GraduationCap, ArrowLeft, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
+import { warmUpServer } from "@/lib/api";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
@@ -19,6 +20,8 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
   const { signUp } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => { warmUpServer(); }, []);
 
   const validateRegisterNumber = (val: string) => {
     return /^6176AC\d{2}UCS\d{3}$/.test(val);
@@ -103,7 +106,7 @@ export default function SignupPage() {
                 </div>
               )}
               <Button type="submit" className="w-full gradient-primary text-primary-foreground" disabled={loading}>
-                {loading ? "Creating Account..." : "Sign Up"}
+                {loading ? <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Creating Account...</> : "Sign Up"}
               </Button>
             </form>
             <p className="text-center text-sm text-muted-foreground mt-4">

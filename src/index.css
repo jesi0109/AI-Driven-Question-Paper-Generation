@@ -118,11 +118,41 @@
 
 /* Print styles */
 @media print {
-  .no-print {
+  .no-print, aside, nav, header, footer {
     display: none !important;
   }
-  body {
+  * {
+    margin: 0;
+    padding: 0;
+  }
+  html, body {
     background: white !important;
     color: black !important;
+    width: 210mm;
+    height: 297mm;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  @page {
+    size: A4;
+    margin: 0;
+  }
+  [data-paper] {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 210mm;
+    height: 297mm;
+    padding: 12mm 15mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden;
+    font-size: 14px !important;
+  }
+  [data-paper] [data-questions] {
+    flex: 0;
   }
 }

@@ -1,19 +1,21 @@
-import { ReactNode } from "react";
+import { ReactNode, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Upload, Youtube, FileText, History,
-  Megaphone, MessageCircle, LogOut, GraduationCap, BookOpen, Menu, X
+  Megaphone, MessageCircle, LogOut, GraduationCap, BookOpen, Menu, X, Search
 } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { warmUpServer } from "@/lib/api";
 
 const teacherNav = [
   { label: "Dashboard", icon: LayoutDashboard, href: "/dashboard" },
   { label: "Upload Notes", icon: Upload, href: "/dashboard/upload-notes" },
   { label: "YouTube Lectures", icon: Youtube, href: "/dashboard/youtube-lectures" },
   { label: "Paper Generator", icon: FileText, href: "/dashboard/generate-paper" },
+  { label: "Analyze Papers", icon: Search, href: "/dashboard/analyze-papers" },
   { label: "Generated Papers", icon: History, href: "/dashboard/papers-history" },
   { label: "Announcements", icon: Megaphone, href: "/dashboard/announcements" },
   { label: "AI Chatbot", icon: MessageCircle, href: "/dashboard/chatbot" },
@@ -33,6 +35,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const nav = role === "teacher" ? teacherNav : studentNav;
+
+  useEffect(() => { warmUpServer(); }, []);
 
   const handleLogout = async () => {
     await signOut();

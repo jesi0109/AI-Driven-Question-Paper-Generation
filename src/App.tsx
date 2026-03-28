@@ -18,6 +18,7 @@ const PapersHistoryPage = lazy(() => import("./pages/PapersHistoryPage"));
 const AnnouncementsPage = lazy(() => import("./pages/AnnouncementsPage"));
 const ChatbotPage = lazy(() => import("./pages/ChatbotPage"));
 const StudentMaterialsPage = lazy(() => import("./pages/StudentMaterialsPage"));
+const AnalyzePapersPage = lazy(() => import("./pages/AnalyzePapersPage"));
 const DashboardLayout = lazy(() => import("./components/DashboardLayout"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
@@ -60,6 +61,7 @@ const App = () => (
               <Route path="/dashboard/upload-notes" element={<ProtectedRoute><UploadNotesPage /></ProtectedRoute>} />
               <Route path="/dashboard/youtube-lectures" element={<ProtectedRoute><YoutubeLecturesPage /></ProtectedRoute>} />
               <Route path="/dashboard/generate-paper" element={<ProtectedRoute><GeneratePaperPage /></ProtectedRoute>} />
+              <Route path="/dashboard/analyze-papers" element={<ProtectedRoute><AnalyzePapersPage /></ProtectedRoute>} />
               <Route path="/dashboard/papers-history" element={<ProtectedRoute><PapersHistoryPage /></ProtectedRoute>} />
               <Route path="/dashboard/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />
               <Route path="/dashboard/chatbot" element={<ProtectedRoute><ChatbotPage /></ProtectedRoute>} />

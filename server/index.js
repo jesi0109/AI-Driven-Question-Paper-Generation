@@ -45,10 +45,13 @@ const authenticateToken = (req, res, next) => {
   });
 };
 
+// Health check for warm-up pings
+app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+
 // Auth Routes (Flattened to single 'users' table native to Postgres)
 app.post('/api/signup', async (req, res) => {
   const { email, password, fullName, role, registerNumber } = req.body;
-  const hashedPassword = await bcrypt.hash(password, 10);
+  const hashedPassword = await bcrypt.hash(password, 8);
   const userId = uuidv4();
   
   const { data, error } = await supabase
@@ -215,7 +218,12 @@ app.get('/api/notes', authenticateToken, async (req, res) => {
 
 app.post('/api/notes', authenticateToken, upload.single('file'), async (req, res) => {
   if (req.user.role !== 'teacher') return res.status(403).json({ error: 'Forbidden: Only teachers can upload notes' });
-  
+
+  // Reject files larger than 10MB early
+  if (req.file && req.file.size > 10 * 1024 * 1024) {
+    return res.status(400).json({ error: 'File too large. Maximum size is 10MB.' });
+  }
+
   let { subject, unit, chapter, syllabus_content, keywords, concepts } = req.body;
   if (typeof keywords === 'string') keywords = JSON.parse(keywords || '[]');
   if (typeof concepts === 'string') concepts = JSON.parse(concepts || '[]');
@@ -228,17 +236,17 @@ app.post('/api/notes', authenticateToken, upload.single('file'), async (req, res
   if (req.file) {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
     const safeFileName = uniqueSuffix + '-' + req.file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
-    
+
     const { data: uploadData, error: uploadError } = await supabase.storage
       .from('uploads')
       .upload(safeFileName, req.file.buffer, {
         contentType: req.file.mimetype
       });
-      
+
     if (uploadError) {
       return res.status(500).json({ error: 'Failed to upload file to cloud: ' + uploadError.message });
     }
-    
+
     // Get public URL
     const { data: publicUrlData } = supabase.storage.from('uploads').getPublicUrl(safeFileName);
     file_url = publicUrlData.publicUrl;
@@ -299,7 +307,11 @@ app.delete('/api/notes/:id', authenticateToken, async (req, res) => {
 
 // YouTube Lectures API
 app.get('/api/youtube-lectures', authenticateToken, async (req, res) => {
-  const { data, error } = await supabase.from('youtube_lectures').select('*').order('created_at', { ascending: false });
+  let query = supabase.from('youtube_lectures').select('*').order('created_at', { ascending: false });
+  if (req.user.role === 'teacher') {
+    query = query.eq('teacher_id', req.user.id);
+  }
+  const { data, error } = await query;
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
 });
@@ -351,24 +363,26 @@ app.post('/api/generate-questions', authenticateToken, async (req, res) => {
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: msg.content }]
     }));
-    console.log(`[AI] Calling Gemini API (v1beta stable-alias)...`);
-    
-    const aiResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${GEMINI_API_KEY}`, {
+    console.log(`[AI] Calling Gemini API...`);
+
+    console.log(`[AI] Calling gemini-2.0-flash...`);
+    const aiResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_API_KEY}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents,
-        generationConfig: { 
-          temperature: 0.7,
-          maxOutputTokens: 4096,
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 2048,
+          responseMimeType: (type === "generate" || type === "answer") ? "application/json" : undefined,
         }
       }),
     });
 
     if (!aiResponse.ok) {
       const text = await aiResponse.text();
-      console.error(`[AI] Gemini API Error: ${aiResponse.status} - ${text}`);
+      console.error(`[AI] Gemini Error: ${aiResponse.status}`);
       return res.status(aiResponse.status).json({ error: `AI Provider Error: ${text.substring(0, 200)}...` });
     }
 
