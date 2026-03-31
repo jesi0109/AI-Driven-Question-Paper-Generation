@@ -127,8 +127,10 @@ Section A: ${sectionACount}×${sectionAMarks}m (K1,K2 short answers)
 Section B: ${sectionBCount}×${sectionBMarks}m (K3-K6 detailed)${paperType === "model" ? "\nIMPORTANT: Each Section B question MUST have hasChoice=true and choiceText with an alternative question (Either/Or format). Generate exactly 5 questions, each with TWO options." : ""}
 
 CO MAPPING (STRICTLY FOLLOW):
-Section A: First 3 questions = CO1, remaining questions = CO2
-Section B: First 3 questions = CO1, remaining questions = CO2
+${paperType === "model" && selectedUnits.length >= 5 ? `Section A (10 questions): Q1,Q2=CO1, Q3,Q4=CO2, Q5,Q6=CO3, Q7,Q8=CO4, Q9,Q10=CO5
+Section B (5 questions): Q1=CO1, Q2=CO2, Q3=CO3, Q4=CO4, Q5=CO5` : paperType === "model" ? `Section A (10 questions): Distribute evenly across ${selectedUnits.map(u => getCoMapping(u)).join(", ")}
+Section B (5 questions): One question per CO - ${selectedUnits.map(u => getCoMapping(u)).join(", ")}` : `Section A: First 3 questions = CO1, remaining questions = CO2
+Section B: First 3 questions = CO1, remaining questions = CO2`}
 
 JSON format: {"sectionA":[{"number":1,"text":"...","marks":${sectionAMarks},"co":"CO1","bloom":"K1","unit":"Unit 1"}],"sectionB":[{"number":1,"text":"...","marks":${sectionBMarks},"co":"CO1","bloom":"K3","unit":"Unit 1"${paperType === "model" ? ',"hasChoice":true,"choiceText":"..."' : ""}}]}`;
 
@@ -180,23 +182,24 @@ JSON format: {"sectionA":[{"number":1,"text":"...","marks":${sectionAMarks},"co"
         return `Q${num}(${sectionBMarks}m,Section B): ${q.text}${q.hasChoice ? ` OR ${q.choiceText}` : ""}`;
       }).join("\n");
 
-      const prompt = `You are an exam answer key generator. Answer ONLY in bullet points.
+      const prompt = `Generate a detailed answer key for an exam.
 
-STRICT FORMAT - DO NOT WRITE PARAGRAPHS:
-- PART A questions (Q1 to Q${paperData.sectionA.length}): These are 2-mark questions. Write ONLY 2 to 3 important points. Each point must be 1 short sentence.
-- PART B questions (Q${paperData.sectionA.length + 1} to Q${paperData.sectionA.length + paperData.sectionB.length}): These are ${sectionBMarks}-mark questions. Write ONLY 5 to 6 important points. Each point must be 1 short sentence.
-- Every point MUST start with "• "
-- NO paragraphs, NO long explanations, ONLY bullet points
+RULES:
+- Part A (2 marks): Write a short paragraph answer (2-3 sentences, 40-60 words). Include definition and key explanation with **bold keywords**.
+- Part B (${sectionBMarks} marks): Write a detailed paragraph answer (5-8 sentences, 100-150 words). Include heading, definition, explanation, examples, and **bold keywords**.
+- Do NOT use bullet points. Write in paragraph format.
+- Use **bold** for important terms.
+- Write proper exam-style answers that score full marks.
 
-PART A (2 marks - give 2-3 points ONLY):
+PART A:
 ${partAQuestions}
 
-PART B (${sectionBMarks} marks - give 5-6 points ONLY):
+PART B:
 ${partBQuestions}
 
-Syllabus reference: ${answerSyllabusCtx}
+Syllabus: ${answerSyllabusCtx}
 
-Return JSON: {"answers":[{"questionNumber":1,"section":"A","answer":"• point1\\n• point2"},{"questionNumber":${paperData.sectionA.length + 1},"section":"B","answer":"• point1\\n• point2\\n• point3\\n• point4\\n• point5"}]}`;
+JSON: {"answers":[{"questionNumber":1,"section":"A","answer":"• point1\\n• point2"},{"questionNumber":${paperData.sectionA.length + 1},"section":"B","answer":"• point1\\n• point2\\n• point3\\n• point4\\n• point5"}]}`;
 
       const result = await generateWithGemini(prompt, "answer");
       setAnswerKey(result);
@@ -232,6 +235,7 @@ Return JSON: {"answers":[{"questionNumber":1,"section":"A","answer":"• point1\
             credits={credits}
             branch={branch}
             examDate={examDate}
+            teacherName={user?.full_name || ""}
           />
       </div>
     );

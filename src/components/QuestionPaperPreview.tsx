@@ -33,6 +33,7 @@ interface Props {
   credits?: string;
   branch?: string;
   examDate?: string;
+  teacherName?: string;
 }
 
 const bc = "1px solid black";
@@ -41,7 +42,7 @@ const cc: React.CSSProperties = { ...cs, textAlign: "center" };
 
 export default function QuestionPaperPreview({
   paperType, subject, subjectCode, collegeName, department, paperData, answerKey,
-  semester, academicYear, examTitle, credits, branch, examDate
+  semester, academicYear, examTitle, credits, branch, examDate, teacherName
 }: Props) {
   const paperRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
@@ -59,7 +60,7 @@ export default function QuestionPaperPreview({
   const sectionBTotal = paperData.sectionB.length * sectionBMarks;
   const duration = paperType === "unit" ? "1:30 Hrs." : "3:00 Hrs.";
 
-  const downloadPDF = async (ref: React.RefObject<HTMLDivElement>, filename: string) => {
+  const downloadPDF = async (ref: React.RefObject<HTMLDivElement>, filename: string, fitOnePage = false) => {
     if (!ref.current) return;
     try {
       const [jsPDFModule, html2canvasModule]: any = await Promise.all([import("jspdf"), import("html2canvas")]);
@@ -68,23 +69,31 @@ export default function QuestionPaperPreview({
 
       const el = ref.current;
 
-      // Save original styles
       const origWidth = el.style.width;
       const origMaxWidth = el.style.maxWidth;
       const origPadding = el.style.padding;
       const origShadow = el.style.boxShadow;
       const origRadius = el.style.borderRadius;
 
-      // Apply A4-like styles for consistent PDF output - fill full A4
       el.style.width = "820px";
       el.style.maxWidth = "820px";
       el.style.padding = "15px 45px";
       el.style.boxShadow = "none";
       el.style.borderRadius = "0";
 
+      // Measure question positions AFTER applying PDF styles, BEFORE screenshot
+      const elHeight = el.scrollHeight;
+      const questionBreaks: { top: number; bottom: number }[] = [];
+      const aqElements = el.querySelectorAll('[data-aq]');
+      aqElements.forEach((child: any) => {
+        questionBreaks.push({
+          top: child.offsetTop / elHeight,    // as fraction 0-1
+          bottom: (child.offsetTop + child.offsetHeight) / elHeight,
+        });
+      });
+
       const canvas = await html2canvas(el, { scale: 2, useCORS: true, logging: false, backgroundColor: "#ffffff" });
 
-      // Restore original styles
       el.style.width = origWidth;
       el.style.maxWidth = origMaxWidth;
       el.style.padding = origPadding;
@@ -97,16 +106,60 @@ export default function QuestionPaperPreview({
       const pdf = new jsPDF("p", "mm", "a4");
       const imgData = canvas.toDataURL("image/jpeg", 0.85);
 
-      // If content fits on one page, use as-is. Otherwise scale to fit one page.
-      const usableHeight = pageHeight - 5; // 5mm bottom margin
-      if (imgHeight <= usableHeight) {
+      if (fitOnePage && imgHeight > pageHeight) {
+        const scale = (pageHeight - 5) / imgHeight;
+        pdf.addImage(imgData, "JPEG", 0, 2, imgWidth, imgHeight * scale, undefined, 'FAST');
+      } else if (imgHeight <= pageHeight) {
         pdf.addImage(imgData, "JPEG", 0, 0, imgWidth, imgHeight, undefined, 'FAST');
       } else {
-        // Scale down to fit on one A4 page
-        const scale = usableHeight / imgHeight;
-        const scaledHeight = imgHeight * scale;
-        pdf.addImage(imgData, "JPEG", 0, 2, imgWidth, scaledHeight, undefined, 'FAST');
+        // Multi-page with smart page breaks
+        const totalPx = canvas.height;
+        const pagePx = Math.floor(totalPx * (pageHeight / imgHeight));
+
+        // Convert fractional positions to pixel positions
+        const qRanges = questionBreaks.map(q => ({
+          top: Math.floor(q.top * totalPx),
+          bottom: Math.ceil(q.bottom * totalPx),
+        }));
+
+        let currentY = 0;
+        let pageNum = 0;
+
+        while (currentY < totalPx) {
+          if (pageNum > 0) pdf.addPage();
+
+          let endY = Math.min(currentY + pagePx, totalPx);
+
+          // Check if any question is split at endY — if so, break before it
+          if (endY < totalPx) {
+            for (const q of qRanges) {
+              if (q.top < endY && q.bottom > endY && q.top > currentY) {
+                endY = q.top;
+                break;
+              }
+            }
+          }
+
+          const sliceH = endY - currentY;
+
+          // Create full A4 page with white background
+          const pageCanvas = document.createElement("canvas");
+          pageCanvas.width = canvas.width;
+          pageCanvas.height = pagePx;
+          const ctx = pageCanvas.getContext("2d")!;
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+          ctx.drawImage(canvas, 0, currentY, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+
+          const pageImg = pageCanvas.toDataURL("image/jpeg", 0.85);
+          pdf.addImage(pageImg, "JPEG", 0, 0, imgWidth, pageHeight, undefined, 'FAST');
+
+          currentY = endY;
+          pageNum++;
+          if (pageNum > 10) break;
+        }
       }
+
       const safeFilename = filename.trim().toLowerCase().replace(/\.pdf$/i, '').replace(/[^a-z0-9]/gi, '_').replace(/_{2,}/g, '_').substring(0, 100);
       pdf.save(`${safeFilename}.pdf`);
       toast.success(`Downloaded: ${safeFilename}.pdf`);
@@ -131,11 +184,11 @@ export default function QuestionPaperPreview({
     <div className="space-y-6">
       {/* Download buttons */}
       <div className="no-print flex gap-2 flex-wrap">
-        <Button onClick={() => downloadPDF(paperRef, `${subject}_${paperType}_paper.pdf`)} variant="outline">
+        <Button onClick={() => downloadPDF(paperRef, `${subject}_${paperType}_paper.pdf`, true)} variant="outline">
           <Download className="h-4 w-4 mr-2" /> Download Paper PDF
         </Button>
         {answerKey && (
-          <Button onClick={() => downloadPDF(answerRef, `${subject}_answer_key.pdf`)} variant="outline">
+          <Button onClick={() => downloadPDF(answerRef, `${subject}_answer_key.pdf`, true)} variant="outline">
             <Download className="h-4 w-4 mr-2" /> Download Answer Key PDF
           </Button>
         )}
@@ -270,23 +323,39 @@ export default function QuestionPaperPreview({
 
         </div>
 
-        <div style={{ height: "20px" }}></div>
+        <div style={{ height: "35px" }}></div>
 
-        {/* CO: Course Outcomes */}
-        <div style={{ fontSize: "13px", textAlign: "left", lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "break-word", marginLeft: "40px" }}>
-          <p style={{ fontWeight: "bold", marginBottom: "3px" }}>CO: Course Outcomes</p>
-          <p style={{ paddingLeft: "15px", margin: "3px 0" }}>&#8226; CO1: Demonstrate the applications of basic concepts of an algorithm and counting principles in combinatorial mathematics.</p>
-          <p style={{ paddingLeft: "15px", margin: "3px 0" }}>&#8226; CO2: Acquaint with the graph theory concepts which serves as the base for the real time applications in network analysis.</p>
-        </div>
+        {/* CO: Course Outcomes - dynamic based on COs used */}
+        {(() => {
+          const coDesc: Record<string, string> = {
+            "CO1": "Demonstrate the applications of basic concepts of an algorithm and counting principles in combinatorial mathematics.",
+            "CO2": "Acquaint with the graph theory concepts which serves as the base for the real time applications in network analysis.",
+            "CO3": "Expertise the knowledge of logics helps to verify the correctness of computer programs and to draw conclusions from scientific experiments.",
+            "CO4": "Internalize the abstract algebraic structures which provide the ability to deal the theory of sequential machines, formal languages and syntactic analysis.",
+            "CO5": "Apply the concept of Lattices and Boolean algebra.",
+          };
+          const usedCOs = Array.from(new Set([
+            ...paperData.sectionA.map(q => q.co),
+            ...paperData.sectionB.map(q => q.co),
+          ])).sort();
+          return (
+            <div style={{ fontSize: "14px", textAlign: "left", lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "break-word", marginLeft: "40px" }}>
+              <p style={{ fontWeight: "bold", marginBottom: "4px", fontSize: "15px" }}>CO: Course Outcomes</p>
+              {usedCOs.map(co => (
+                <p key={co} style={{ paddingLeft: "15px", margin: "3px 0" }}>&#8226; {co}: {coDesc[co] || `Course Outcome ${co.replace("CO", "")}`}</p>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* BL: Blooms Taxonomy Level */}
-        <div style={{ fontSize: "13px", marginTop: "8px", textAlign: "left", lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "break-word", marginLeft: "40px" }}>
-          <p style={{ fontWeight: "bold", marginBottom: "3px" }}>BL: Blooms Taxonomy Level</p>
+        <div style={{ fontSize: "14px", marginTop: "10px", textAlign: "left", lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "break-word", marginLeft: "40px" }}>
+          <p style={{ fontWeight: "bold", marginBottom: "4px", fontSize: "15px" }}>BL: Blooms Taxonomy Level</p>
           <p style={{ paddingLeft: "15px", margin: "3px 0" }}>K1 –Remembering, K2 –Understanding, K3 –Applying, K4 –Analysing, K5 –Evaluating, K6 –Creating.</p>
         </div>
 
         {/* Signature Footer */}
-        <table style={{ width: "100%", borderCollapse: "collapse", border: "2px solid black", marginTop: "15px" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", border: "2px solid black", marginTop: "25px" }}>
           <tbody>
             <tr>
               <td style={{ ...cc, width: "33%", fontSize: "13px" }}>Prepared By Course-in-Charge</td>
@@ -294,9 +363,9 @@ export default function QuestionPaperPreview({
               <td style={{ ...cc, width: "34%", fontSize: "13px" }}>Approved By HOD</td>
             </tr>
             <tr>
-              <td style={{ border: bc, height: "45px" }}></td>
-              <td style={{ border: bc, height: "45px" }}></td>
-              <td style={{ border: bc, height: "45px" }}></td>
+              <td style={{ border: bc, height: "65px", textAlign: "left", verticalAlign: "top", fontSize: "13px", paddingTop: "8px", paddingLeft: "10px" }}>{teacherName || ""}</td>
+              <td style={{ border: bc, height: "65px" }}></td>
+              <td style={{ border: bc, height: "65px", textAlign: "left", verticalAlign: "top", fontSize: "13px", paddingTop: "8px", paddingLeft: "10px" }}>G Fathima</td>
             </tr>
           </tbody>
         </table>
@@ -304,67 +373,36 @@ export default function QuestionPaperPreview({
 
       {/* Answer Key */}
       {answerKey && (
-        <div ref={answerRef} className="bg-white text-black rounded-lg shadow-card max-w-4xl mx-auto" style={{ fontFamily: "'Segoe UI', 'Inter', sans-serif", padding: 0 }}>
+        <div ref={answerRef} className="bg-white text-black p-6 sm:p-8 rounded-lg shadow-card max-w-4xl mx-auto" style={{ fontFamily: "Georgia, 'Cambria', serif", lineHeight: 1.6, color: "#1a1a1a" }}>
 
-          {/* Header Banner */}
-          <div style={{ background: "linear-gradient(135deg, #1a237e, #283593, #3949ab)", padding: "20px 30px", borderRadius: "8px 8px 0 0", color: "white", textAlign: "center" }}>
-            <h2 style={{ fontSize: "22px", fontWeight: "800", margin: 0, letterSpacing: "1px" }}>ANSWER KEY</h2>
-            <p style={{ fontSize: "15px", margin: "6px 0 0", opacity: 0.9, fontWeight: "500" }}>{subject.toUpperCase()}</p>
-            <p style={{ fontSize: "11px", margin: "4px 0 0", opacity: 0.7 }}>{paperType === "unit" ? "Unit Test" : "Model Exam"} | {paperType === "unit" ? "50" : "100"} Marks</p>
-          </div>
+          {/* Header */}
+          <h2 style={{ textAlign: "center", fontSize: "16px", fontWeight: "bold", letterSpacing: "2px", textTransform: "uppercase", margin: "0 0 20px", paddingBottom: "8px", borderBottom: "2px solid #333" }}>
+            ANSWER KEY — {subject.toUpperCase()}
+          </h2>
 
-          <div style={{ padding: "20px 25px" }}>
-            {/* Part A Section */}
-            <div style={{ marginBottom: "20px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
-                <div style={{ background: "#e8eaf6", color: "#1a237e", fontWeight: "700", fontSize: "13px", padding: "6px 14px", borderRadius: "20px" }}>PART - A</div>
-                <span style={{ fontSize: "12px", color: "#666" }}>{sectionAMarks} Marks Each | 2-3 Key Points</span>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                {answerKey.answers?.filter((a: any) => a.questionNumber <= paperData.sectionA.length).map((a: any, i: number) => (
-                  <div key={i} style={{ background: "#f8f9ff", border: "1px solid #e0e3f0", borderRadius: "8px", padding: "10px 14px" }}>
-                    <p style={{ fontWeight: "700", fontSize: "12px", color: "#1a237e", marginBottom: "5px" }}>Q{a.questionNumber}</p>
-                    <ul style={{ margin: 0, paddingLeft: "14px", listStyle: "none", fontSize: "11px", lineHeight: 1.6, color: "#333" }}>
-                      {String(a.answer).split("\n").filter((l: string) => l.trim()).map((line: string, j: number) => (
-                        <li key={j} style={{ marginBottom: "2px" }}>
-                          <span style={{ color: "#3949ab", marginRight: "5px" }}>&#9679;</span>
-                          {line.trim().replace(/^[•\-]\s*/, "")}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
+          {/* Part A */}
+          {answerKey.answers?.filter((a: any) => a.questionNumber <= paperData.sectionA.length).map((a: any, i: number) => (
+            <div key={i} data-aq style={{ marginBottom: "14px" }}>
+              <p style={{ fontWeight: "bold", fontSize: "13px", marginBottom: "4px" }}>
+                {a.questionNumber}. {paperData.sectionA[a.questionNumber - 1]?.text || `Question ${a.questionNumber}`}
+              </p>
+              <div style={{ fontSize: "12px", paddingLeft: "4px", textAlign: "justify", lineHeight: 1.7 }}
+                dangerouslySetInnerHTML={{ __html: String(a.answer).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, ' ') }}
+              />
             </div>
+          ))}
 
-            {/* Part B Section */}
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
-                <div style={{ background: "#e8f5e9", color: "#1b5e20", fontWeight: "700", fontSize: "13px", padding: "6px 14px", borderRadius: "20px" }}>PART - B</div>
-                <span style={{ fontSize: "12px", color: "#666" }}>{sectionBMarks} Marks Each | 5-6 Key Points</span>
-              </div>
-
-              {answerKey.answers?.filter((a: any) => a.questionNumber > paperData.sectionA.length).map((a: any, i: number) => (
-                <div key={i} style={{ background: "#f6fdf6", border: "1px solid #c8e6c9", borderRadius: "8px", padding: "12px 16px", marginBottom: "10px" }}>
-                  <p style={{ fontWeight: "700", fontSize: "13px", color: "#1b5e20", marginBottom: "6px" }}>Q{a.questionNumber}</p>
-                  <ul style={{ margin: 0, paddingLeft: "14px", listStyle: "none", fontSize: "11.5px", lineHeight: 1.7, color: "#333" }}>
-                    {String(a.answer).split("\n").filter((l: string) => l.trim()).map((line: string, j: number) => (
-                      <li key={j} style={{ marginBottom: "3px" }}>
-                        <span style={{ color: "#2e7d32", marginRight: "5px" }}>&#9679;</span>
-                        {line.trim().replace(/^[•\-]\s*/, "")}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+          {/* Part B */}
+          {answerKey.answers?.filter((a: any) => a.questionNumber > paperData.sectionA.length).map((a: any, i: number) => (
+            <div key={i} data-aq style={{ marginBottom: "16px" }}>
+              <p style={{ fontWeight: "bold", fontSize: "13px", marginBottom: "4px" }}>
+                {a.questionNumber}. {paperData.sectionB[a.questionNumber - paperData.sectionA.length - 1]?.text || `Question ${a.questionNumber}`}
+              </p>
+              <div style={{ fontSize: "12px", paddingLeft: "4px", textAlign: "justify", lineHeight: 1.7 }}
+                dangerouslySetInnerHTML={{ __html: String(a.answer).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br/>') }}
+              />
             </div>
-
-            {/* Footer */}
-            <div style={{ textAlign: "center", marginTop: "15px", paddingTop: "10px", borderTop: "1px solid #e0e0e0" }}>
-              <p style={{ fontSize: "10px", color: "#999" }}>Generated by SmartPaper AI | {subject} | {new Date().toLocaleDateString()}</p>
-            </div>
-          </div>
+          ))}
         </div>
       )}
     </div>

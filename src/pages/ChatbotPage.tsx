@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, generateWithGemini } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
@@ -23,18 +23,6 @@ export default function ChatbotPage() {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  useEffect(() => {
-    const loadChat = async () => {
-      try {
-        const history = await apiFetch('/chat');
-        setMessages(history);
-      } catch (err) {
-        console.error("Failed to load chat history", err);
-      }
-    };
-    if (user) loadChat();
-  }, [user]);
-
   const sendMessage = async () => {
     if (!input.trim() || loading) return;
     const userMsg: Message = { role: "user", content: input.trim() };
@@ -44,29 +32,9 @@ export default function ChatbotPage() {
     setLoading(true);
 
     try {
-      const { result } = await apiFetch("/generate-questions", {
-        method: 'POST',
-        body: JSON.stringify({
-          prompt: input.trim(),
-          type: "chat",
-          history: newMessages.slice(-10),
-        }),
-      });
-
+      const result = await generateWithGemini(input.trim(), "chat");
       const assistantMsg: Message = { role: "assistant", content: result || "I couldn't generate a response." };
       setMessages(prev => [...prev, assistantMsg]);
-
-      // Save messages locally
-      if (user) {
-        await apiFetch("/chat", {
-          method: 'POST',
-          body: JSON.stringify({ role: "user", content: userMsg.content }),
-        });
-        await apiFetch("/chat", {
-          method: 'POST',
-          body: JSON.stringify({ role: "assistant", content: assistantMsg.content }),
-        });
-      }
     } catch (err: any) {
       setMessages(prev => [...prev, { role: "assistant", content: "Sorry, an error occurred: " + err.message }]);
     } finally {
