@@ -75,9 +75,9 @@ export default function QuestionPaperPreview({
       const origShadow = el.style.boxShadow;
       const origRadius = el.style.borderRadius;
 
-      el.style.width = "820px";
-      el.style.maxWidth = "820px";
-      el.style.padding = "15px 45px";
+      el.style.width = "850px";
+      el.style.maxWidth = "850px";
+      el.style.padding = "30px 35px";
       el.style.boxShadow = "none";
       el.style.borderRadius = "0";
 
@@ -149,7 +149,9 @@ export default function QuestionPaperPreview({
           const ctx = pageCanvas.getContext("2d")!;
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
-          ctx.drawImage(canvas, 0, currentY, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+          // Add top margin on pages after the first
+          const topOffset = pageNum > 0 ? 100 : 0;
+          ctx.drawImage(canvas, 0, currentY, canvas.width, sliceH, 0, topOffset, canvas.width, sliceH);
 
           const pageImg = pageCanvas.toDataURL("image/jpeg", 0.85);
           pdf.addImage(pageImg, "JPEG", 0, 0, imgWidth, pageHeight, undefined, 'FAST');
@@ -184,7 +186,7 @@ export default function QuestionPaperPreview({
     <div className="space-y-6">
       {/* Download buttons */}
       <div className="no-print flex gap-2 flex-wrap">
-        <Button onClick={() => downloadPDF(paperRef, `${subject}_${paperType}_paper.pdf`, true)} variant="outline">
+        <Button onClick={() => downloadPDF(paperRef, `${subject}_${paperType}_paper.pdf`, paperType === "unit")} variant="outline">
           <Download className="h-4 w-4 mr-2" /> Download Paper PDF
         </Button>
         {answerKey && (
@@ -289,10 +291,10 @@ export default function QuestionPaperPreview({
             PART - B ({paperData.sectionB.length}*{sectionBMarks}={sectionBTotal})
           </div>
 
-          {paperData.sectionB.map((q) => {
+          {paperData.sectionB.map((q, idx) => {
             const displayNum = paperData.sectionA.length + q.number;
             return (
-              <div key={`b-${q.number}`}>
+              <div key={`b-${q.number}`} data-aq>
                 {/* Show (a) label if question has choice */}
                 <div style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}>
                   <span style={{ width: "40px", flexShrink: 0, textAlign: "center" }}>{displayNum}</span>
@@ -382,25 +384,25 @@ export default function QuestionPaperPreview({
 
           {/* Part A */}
           {answerKey.answers?.filter((a: any) => a.questionNumber <= paperData.sectionA.length).map((a: any, i: number) => (
-            <div key={i} data-aq style={{ marginBottom: "14px" }}>
-              <p style={{ fontWeight: "bold", fontSize: "13px", marginBottom: "4px" }}>
-                {a.questionNumber}. {paperData.sectionA[a.questionNumber - 1]?.text || `Question ${a.questionNumber}`}
-              </p>
-              <div style={{ fontSize: "12px", paddingLeft: "4px", textAlign: "justify", lineHeight: 1.7 }}
-                dangerouslySetInnerHTML={{ __html: String(a.answer).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, ' ') }}
-              />
+            <div key={i} data-aq style={{ borderBottom: "1px solid #ddd", paddingBottom: "8px", marginBottom: "8px" }}>
+              <p style={{ fontWeight: "bold", fontSize: "12px", marginBottom: "3px" }}>Q{a.questionNumber} (Part A) — {sectionAMarks} Marks</p>
+              {String(a.answer).split("\n").filter((l: string) => l.trim()).map((line: string, j: number) => (
+                <p key={j} style={{ fontSize: "11.5px", margin: "2px 0", paddingLeft: "18px", lineHeight: 1.6 }}>
+                  {line.trim().startsWith("•") ? line.trim() : `• ${line.trim().replace(/^[•\-\*]\s*/, "").replace(/\*\*(.+?)\*\*/g, "$1")}`}
+                </p>
+              ))}
             </div>
           ))}
 
           {/* Part B */}
           {answerKey.answers?.filter((a: any) => a.questionNumber > paperData.sectionA.length).map((a: any, i: number) => (
-            <div key={i} data-aq style={{ marginBottom: "16px" }}>
-              <p style={{ fontWeight: "bold", fontSize: "13px", marginBottom: "4px" }}>
-                {a.questionNumber}. {paperData.sectionB[a.questionNumber - paperData.sectionA.length - 1]?.text || `Question ${a.questionNumber}`}
-              </p>
-              <div style={{ fontSize: "12px", paddingLeft: "4px", textAlign: "justify", lineHeight: 1.7 }}
-                dangerouslySetInnerHTML={{ __html: String(a.answer).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br/>') }}
-              />
+            <div key={i} data-aq style={{ borderBottom: "1px solid #ddd", paddingBottom: "10px", marginBottom: "10px" }}>
+              <p style={{ fontWeight: "bold", fontSize: "12px", marginBottom: "3px" }}>Q{a.questionNumber} (Part B) — {sectionBMarks} Marks</p>
+              {String(a.answer).split("\n").filter((l: string) => l.trim()).map((line: string, j: number) => (
+                <p key={j} style={{ fontSize: "11.5px", margin: "2px 0", paddingLeft: "18px", lineHeight: 1.6 }}>
+                  {line.trim().startsWith("•") ? line.trim() : `• ${line.trim().replace(/^[•\-\*]\s*/, "").replace(/\*\*(.+?)\*\*/g, "$1")}`}
+                </p>
+              ))}
             </div>
           ))}
         </div>

@@ -1,4 +1,4 @@
-const API_URL = 'https://ai-qp-generation.onrender.com/api';
+const API_URL = 'http://localhost:5000/api';
 const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
 const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY;
 

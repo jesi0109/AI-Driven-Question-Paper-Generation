@@ -209,14 +209,14 @@ Return ONLY valid JSON:
         return `Q${num}(${sectionBMarks}m,Part B): ${q.text}${q.hasChoice ? ` OR ${q.choiceText}` : ""}`;
       }).join("\n");
 
-      const prompt = `Generate a detailed answer key for an exam.
+      const prompt = `Generate answer key with bullet points only.
 
 RULES:
-- Part A (2 marks): Write a short paragraph answer (2-3 sentences, 40-60 words). Include definition and key explanation with **bold keywords**.
-- Part B (${sectionBMarks} marks): Write a detailed paragraph answer (5-8 sentences, 100-150 words). Include heading, definition, explanation, examples, and **bold keywords**.
-- Do NOT use bullet points. Write in paragraph format.
-- Use **bold** for important terms.
-- Write proper exam-style answers that score full marks.
+- Part A (2 marks): EXACTLY 3 bullet points per question. Each point is one clear sentence (15-25 words).
+- Part B (${sectionBMarks} marks): EXACTLY 5 bullet points per question. Each point is one clear sentence (15-25 words).
+- Each point MUST start with "• "
+- NO headings, NO paragraphs, NO markdown (no ##). ONLY bullet points.
+- Keep answers concise and exam-focused.
 
 PART A:
 ${partAQuestions}
