@@ -16,7 +16,13 @@ import QuestionPaperPreview from "@/components/QuestionPaperPreview";
 const UNITS = ["Unit 1", "Unit 2", "Unit 3", "Unit 4", "Unit 5"];
 const BLOOM_LEVELS = ["K1", "K2", "K3", "K4", "K5", "K6"];
 
-interface Question {
+export interface QuestionPart {
+  part: string;
+  text: string;
+  marks: number;
+}
+
+export interface Question {
   number: number;
   text: string;
   marks: number;
@@ -25,9 +31,11 @@ interface Question {
   unit: string;
   hasChoice?: boolean;
   choiceText?: string;
+  subPartsA?: QuestionPart[];
+  subPartsB?: QuestionPart[];
 }
 
-interface PaperData {
+export interface PaperData {
   sectionA: Question[];
   sectionB: Question[];
 }
@@ -53,6 +61,7 @@ export default function GeneratePaperPage() {
   const [generatingAnswers, setGeneratingAnswers] = useState(false);
   const [isManualSubject, setIsManualSubject] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
+  const [coDescriptions, setCoDescriptions] = useState<Record<string, string>>({});
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -102,12 +111,12 @@ export default function GeneratePaperPage() {
     }
 
     let syllabusContext = relevantNotes
-      .map((n: any) => `[${n.unit}${n.chapter ? ` - ${n.chapter}` : ""}]\n${n.syllabus_content || ""}\n${n.extracted_text || ""}`)
+      .map((n: any) => `[${n.unit}]\n${n.syllabus_content || ""}\n${(n.extracted_text || "").substring(0, 500)}`)
       .join("\n\n");
 
     // Trim syllabus to max 1500 chars for fastest AI processing
-    if (syllabusContext.length > 1500) {
-      syllabusContext = syllabusContext.substring(0, 1500);
+    if (syllabusContext.length > 4000) {
+      syllabusContext = syllabusContext.substring(0, 4000);
     }
 
     setGenerating(true);
@@ -123,18 +132,59 @@ export default function GeneratePaperPage() {
 ${syllabusContext}
 
 Units: ${selectedUnits.join(", ")} | CO mapping: ${coMap}
-Section A: ${sectionACount}×${sectionAMarks}m (K1,K2 short answers)
-Section B: ${sectionBCount}×${sectionBMarks}m (K3-K6 detailed)${paperType === "model" ? "\nIMPORTANT: Each Section B question MUST have hasChoice=true and choiceText with an alternative question (Either/Or format). Generate exactly 5 questions, each with TWO options." : ""}
+Section A: ${sectionACount}×${sectionAMarks}m (Provide a MIXTURE of K1 and K2 levels)
+Section B: ${sectionBCount}×${sectionBMarks}m (Provide a MIXTURE of K3, K4, K5, and K6 levels)${paperType === "model" ? "\nIMPORTANT: Each Section B question MUST have hasChoice=true and choiceText with an alternative question (Either/Or format). Generate exactly 5 questions, each with TWO options." : ""}
+
+RESTRICT TO SELECTED UNITS: Generate questions ONLY from ${selectedUnits.join(", ")}. Do NOT include any content outside these units.
+IMPORTANT: Generate questions in sequential order based on units. For example, all questions for ${selectedUnits[0]} must come before ${selectedUnits[1] || 'subsequent units'}.
+BLOOM'S TAXONOMY: Ensure a healthy distribution of K1-K6 levels across the entire paper. Do NOT make all questions the same level.
 
 CO MAPPING (STRICTLY FOLLOW):
-${paperType === "model" && selectedUnits.length >= 5 ? `Section A (10 questions): Q1,Q2=CO1, Q3,Q4=CO2, Q5,Q6=CO3, Q7,Q8=CO4, Q9,Q10=CO5
-Section B (5 questions): Q1=CO1, Q2=CO2, Q3=CO3, Q4=CO4, Q5=CO5` : paperType === "model" ? `Section A (10 questions): Distribute evenly across ${selectedUnits.map(u => getCoMapping(u)).join(", ")}
-Section B (5 questions): One question per CO - ${selectedUnits.map(u => getCoMapping(u)).join(", ")}` : `Section A: First 3 questions = CO1, remaining questions = CO2
-Section B: First 3 questions = CO1, remaining questions = CO2`}
+${paperType === "model" && selectedUnits.length >= 5 ? `Section A (10 questions): MUST follow this EXACT order:
+  Q1, Q2: Unit 1 (CO1)
+  Q3, Q4: Unit 2 (CO2)
+  Q5, Q6: Unit 3 (CO3)
+  Q7, Q8: Unit 4 (CO4)
+  Q9, Q10: Unit 5 (CO5)
+Section B (5 questions): Q1=CO1, Q2=CO2, Q3=CO3, Q4=CO4, Q5=CO5 (Total 5).` : paperType === "model" ? `Section A (10 questions): Distribute evenly across ${selectedUnits.map(u => getCoMapping(u)).join(", ")}
+Section B (5 questions): One question per CO - ${selectedUnits.map(u => getCoMapping(u)).join(", ")}` : `Section A: Distribute ${sectionACount} questions evenly across selected units ${selectedUnits.join(", ")} in unit order (e.g., all Unit 1 questions first).
+Section B: Distribute ${sectionBCount} questions evenly across selected units ${selectedUnits.join(", ")} in unit order.`}
+IMPORTANT for Model Exam: You MUST generate exactly ONE Section B question for EACH CO from 1 to 5. Do not skip any unit.
 
 JSON format: {"sectionA":[{"number":1,"text":"...","marks":${sectionAMarks},"co":"CO1","bloom":"K1","unit":"Unit 1"}],"sectionB":[{"number":1,"text":"...","marks":${sectionBMarks},"co":"CO1","bloom":"K3","unit":"Unit 1"${paperType === "model" ? ',"hasChoice":true,"choiceText":"..."' : ""}}]}`;
 
       const result = await generateWithGemini(prompt, "generate");
+
+      // Generate CO descriptions dynamically for selected units
+      const coPrompt = `You are an expert academic evaluator. For each selected unit in the subject "${subject}", generate a professional technical Course Outcome (CO) description based on this syllabus context:
+${syllabusContext}
+
+Each CO MUST:
+1. Be exactly ONE line.
+2. Start with a high-level Bloom's action verb (e.g., "Implement", "Develop", "Analyze", "Design", "Evaluate").
+3. Be technically specific to the unit content (e.g., "Implement List ADT to solve real time problems" instead of "Understand Unit 1").
+4. Refer to the unit topics directly.
+
+Units to generate for: ${selectedUnits.join(", ")}
+
+Return ONLY a valid JSON object where keys are CO numbers (e.g., "CO1", "CO2") and values are the descriptions.
+Example Format: {"CO1": "Implement List ADT to solve real-time problems", "CO2": "Develop applications using Stack and Queue data structures"}`;
+
+      const coResult = await generateWithGemini(coPrompt, "chat");
+      let coData: Record<string, string> = {};
+      try {
+        const cleaned = typeof coResult === 'string' ? coResult : (coResult.result || coResult);
+        const jsonStr = cleaned.substring(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1);
+        coData = JSON.parse(jsonStr);
+      } catch (err) {
+        console.error("CO Parse Error:", err);
+        // Fallback: use generic descriptions
+        selectedUnits.forEach(u => {
+          const co = getCoMapping(u);
+          coData[co] = `Analyze theoretical foundations and practical applications related to ${subject} ${u}`;
+        });
+      }
+      setCoDescriptions(coData);
 
       setPaperData(result);
       setShowPreview(true);
@@ -205,10 +255,120 @@ JSON: {"answers":[{"questionNumber":1,"section":"A","answer":"• point1\\n• p
       setAnswerKey(result);
       toast.success("Answer key generated!");
     } catch (err: any) {
-      toast.error("Failed to generate answer key: " + err.message);
-    } finally {
       setGeneratingAnswers(false);
     }
+  };
+
+  const regenerateQuestion = async (section: 'sectionA' | 'sectionB', qNumber: number, isChoiceB: boolean = false) => {
+    if (!paperData) return;
+    
+    toast.info("Regenerating question...");
+    try {
+      const relevantNotes = notes.filter((n: any) => n.subject === subject && selectedUnits.includes(n.unit));
+      let syllabusContext = relevantNotes
+        .map((n: any) => `[${n.unit}]\n${n.syllabus_content || ""}\n${n.extracted_text || ""}`)
+        .join("\n\n");
+      if (syllabusContext.length > 1000) syllabusContext = syllabusContext.substring(0, 1000);
+
+      const targetQ = section === 'sectionA' 
+        ? paperData.sectionA.find(q => q.number === qNumber) 
+        : paperData.sectionB.find(q => q.number === qNumber);
+
+      if (!targetQ) return;
+
+      const prompt = `Generate a single NEW alternative question for ${subject}.
+Unit: ${targetQ.unit}
+CO: ${targetQ.co}
+Bloom: ${targetQ.bloom}
+Marks: ${targetQ.marks}
+Context: ${syllabusContext}
+
+Rules:
+1. Must be different from: "${isChoiceB ? targetQ.choiceText : targetQ.text}"
+2. Return ONLY the question text string. No JSON, no labels.`;
+
+      const result = await generateWithGemini(prompt, "chat");
+      const newText = typeof result === 'string' ? result : (result.result || result);
+
+      const updatedPaper = { ...paperData };
+      if (section === 'sectionA') {
+        updatedPaper.sectionA = updatedPaper.sectionA.map(q => 
+          q.number === qNumber ? { ...q, text: newText } : q
+        );
+      } else {
+        updatedPaper.sectionB = updatedPaper.sectionB.map(q => {
+          if (q.number === qNumber) {
+            return isChoiceB ? { ...q, choiceText: newText } : { ...q, text: newText };
+          }
+          return q;
+        });
+      }
+      
+      setPaperData(updatedPaper);
+      toast.success("Question updated!");
+    } catch (err: any) {
+      toast.error("Regeneration failed: " + err.message);
+    }
+  };
+
+  const splitQuestion = async (section: 'sectionA' | 'sectionB', qNumber: number, isChoiceB: boolean, partsCount: number, marksArr: number[]) => {
+    if (!paperData) return;
+    
+    toast.info(`Splitting question into ${partsCount} parts...`);
+    try {
+      const targetQ = section === 'sectionA' 
+        ? paperData.sectionA.find(q => q.number === qNumber) 
+        : paperData.sectionB.find(q => q.number === qNumber);
+
+      if (!targetQ) return;
+      const originalText = isChoiceB ? targetQ.choiceText : targetQ.text;
+
+      const prompt = `Divide this exam question into ${partsCount} sub-parts.
+Original Question: "${originalText}"
+Marks Distribution: ${marksArr.join(', ')} marks respectively.
+
+Return ONLY a JSON array of strings: ["sub-question 1", "sub-question 2", ...]
+No labels, no "Part i", just the question texts.`;
+
+      const result = await generateWithGemini(prompt, "chat");
+      let subTexts: string[] = [];
+      try {
+        const cleaned = typeof result === 'string' ? result : (result.result || result);
+        subTexts = JSON.parse(cleaned.substring(cleaned.indexOf('['), cleaned.lastIndexOf(']') + 1));
+      } catch {
+        // Fallback: split by lines if JSON parse fails
+        subTexts = String(result).split('\n').filter(l => l.trim()).slice(0, partsCount);
+      }
+
+      const parts: QuestionPart[] = marksArr.map((m, i) => ({
+        part: ['(i)', '(ii)', '(iii)'][i],
+        text: subTexts[i] || `Sub-part ${i+1} for: ${originalText}`,
+        marks: m
+      }));
+
+      const updatedPaper = { ...paperData };
+      if (section === 'sectionA') {
+        updatedPaper.sectionA = updatedPaper.sectionA.map(q => 
+          q.number === qNumber ? { ...q, subPartsA: parts } : q
+        );
+      } else {
+        updatedPaper.sectionB = updatedPaper.sectionB.map(q => {
+          if (q.number === qNumber) {
+            return isChoiceB ? { ...q, subPartsB: parts } : { ...q, subPartsA: parts };
+          }
+          return q;
+        });
+      }
+      
+      setPaperData(updatedPaper);
+      toast.success("Question split successfully!");
+    } catch (err: any) {
+      toast.error("Split failed: " + err.message);
+    }
+  };
+
+  const updatePaperData = (newData: PaperData) => {
+    setPaperData(newData);
   };
 
   if (showPreview && paperData) {
@@ -236,6 +396,11 @@ JSON: {"answers":[{"questionNumber":1,"section":"A","answer":"• point1\\n• p
             branch={branch}
             examDate={examDate}
             teacherName={user?.full_name || ""}
+            onRegenerate={regenerateQuestion}
+            onSplit={splitQuestion}
+            onUpdatePaper={updatePaperData}
+            coDescriptions={coDescriptions}
+            selectedUnits={selectedUnits}
           />
       </div>
     );

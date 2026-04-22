@@ -75,38 +75,28 @@ export default function AnalyzePapersPage() {
     });
   };
 
-  // Extract text from image using Groq Vision
-  const extractTextFromImage = async (file: File): Promise<string> => {
-    try {
-      const base64 = await fileToBase64(file);
-      const mediaType = file.type || "image/jpeg";
+  const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
 
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${GROQ_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "meta-llama/llama-4-scout-17b-16e-instruct",
-          messages: [{
-            role: "user",
-            content: [
-              { type: "text", text: "Extract ALL question paper text from this image. List every question with its number, marks, and full text. Be complete and accurate." },
-              { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64}` } }
-            ]
-          }],
-          temperature: 0.1,
-          max_tokens: 2048,
-        }),
+  // Extract text from image or PDF using Backend secure endpoint
+  const extractTextFromMedia = async (file: File): Promise<string> => {
+    try {
+      const base64Content = await fileToBase64(file);
+      const mimeType = file.type || (file.name.endsWith('.pdf') ? "application/pdf" : "image/jpeg");
+
+      const data = await apiFetch('/extract-text', {
+        method: 'POST',
+        body: JSON.stringify({ base64: base64Content, mimeType })
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        return data.choices?.[0]?.message?.content || "";
+      if (data && data.result) {
+        return data.result;
+      } else {
+        toast.error(`AI failed to read ${file.name}`);
+        return "";
       }
-      return "";
-    } catch {
+    } catch (err: any) {
+      console.error("Extraction Error:", err);
+      toast.error(`System error reading ${file.name}: ${err.message}`);
       return "";
     }
   };
@@ -116,20 +106,24 @@ export default function AnalyzePapersPage() {
 
     // Process files
     for (const file of files) {
-      if (file.type === "text/plain") {
+      if (file.type === "text/plain" || file.name.endsWith('.txt')) {
         const text = await file.text();
         allText += "\n\n" + text;
-      } else if (file.type.startsWith("image/")) {
-        toast.info(`Reading image: ${file.name}...`);
-        const extracted = await extractTextFromImage(file);
+      } else if (file.type.startsWith("image/") || file.type === "application/pdf" || file.name.endsWith('.pdf')) {
+        toast.info(`Analyzing document: ${file.name}...`);
+        const extracted = await extractTextFromMedia(file);
         if (extracted) {
           allText += "\n\n" + extracted;
+          toast.success(`Successfully read: ${file.name}`);
+        } else {
+          // If extracted is empty but no toast was shown (returned ""), show fallback error
+          toast.error(`Could not extract clear text from ${file.name}. Please try copy-pasting instead.`);
         }
       }
     }
 
     if (!allText.trim()) {
-      toast.error("Please upload files or paste question paper text first.");
+      toast.error("No text content found. Please upload valid files or paste text.");
       return;
     }
     if (!subject.trim()) {
@@ -137,9 +131,8 @@ export default function AnalyzePapersPage() {
       return;
     }
 
-    if (allText.length > 3000) {
-      allText = allText.substring(0, 3000);
-    }
+    // Limit text to stay within context windows for generation
+    const trimmedText = allText.length > 5000 ? allText.substring(0, 5000) : allText;
 
     const sectionACount = paperType === "unit" ? 5 : 10;
     const sectionAMarks = 2;
@@ -149,27 +142,27 @@ export default function AnalyzePapersPage() {
 
     setGenerating(true);
     try {
-      const prompt = `Analyze these previous year question papers and generate a NEW ${paperType === "unit" ? "Unit Test" : "Model Exam"} question paper for "${subject}".
-
+      const prompt = `You are an expert academic evaluator. Analyze the provided previous year question papers and generate a NEW, professionally structured ${paperType === "unit" ? "Unit Test" : "Model Exam"} for "${subject}".
+      
 PREVIOUS YEAR QUESTIONS TO ANALYZE:
-${allText}
+${trimmedText}
 
-INSTRUCTIONS:
-- Identify the most frequently asked and important topics from the previous papers
-- Generate NEW questions (not copy) focusing on those important topics
-- Questions should be similar in style and difficulty to the previous papers
-- Cover the most repeated topics first
+CORE INSTRUCTIONS:
+1. TOPIC ANALYSIS: Identify core technical concepts and frequently asked topics from the provided papers.
+2. GENERATION: Create NEW questions that test these primary concepts. Do NOT copy paste directly; rephrase or change parameters to create fresh but relevant questions.
+3. BLOOM'S TAXONOMY: Ensure a strict mixture of all 6 levels (K1 to K6) across the paper.
+4. SEQUENTIAL ORDER: Group questions by Unit/CO. All questions for Unit 1 must appear before Unit 2, etc.
 
-Section A: ${sectionACount} questions × ${sectionAMarks} marks (K1,K2 - short answers)
-Section B: ${sectionBCount} questions × ${sectionBMarks} marks (K3-K6 - detailed)${paperType === "model" ? "\nIMPORTANT: Each Section B question MUST have hasChoice=true and choiceText with an alternative question (Either/Or format). Generate exactly 5 questions, each with TWO options." : ""}
+Section A: ${sectionACount} questions × ${sectionAMarks} marks
+Section B: ${sectionBCount} questions × ${sectionBMarks} marks ${paperType === "model" ? "\nIMPORTANT: Each Section B question MUST have hasChoice=true and choiceText with an alternative question (Either/Or format). Generate exactly 5 questions, each with TWO options." : ""}
 
-CO MAPPING (STRICTLY FOLLOW):
+STRICT CO MAPPING:
 ${paperType === "model" ? `Section A (10 questions): Q1,Q2=CO1, Q3,Q4=CO2, Q5,Q6=CO3, Q7,Q8=CO4, Q9,Q10=CO5
-Section B (5 questions): Q1=CO1, Q2=CO2, Q3=CO3, Q4=CO4, Q5=CO5` : `Section A: First 3 questions = CO1, remaining questions = CO2
-Section B: First 3 questions = CO1, remaining questions = CO2`}
+Section B (5 questions): Q1=CO1, Q2=CO2, Q3=CO3, Q4=CO4, Q5=CO5 (Total 5 questions)` : `Section A: First 3 questions for CO1, next 2 for CO2.
+Section B: First 3 questions for CO1, next 2 for CO2.`}
 
 Return ONLY valid JSON:
-{"sectionA":[{"number":1,"text":"question","marks":${sectionAMarks},"co":"CO1","bloom":"K1","unit":"Unit 1"}],"sectionB":[{"number":1,"text":"question","marks":${sectionBMarks},"co":"CO1","bloom":"K3","unit":"Unit 1"${paperType === "model" ? ',"hasChoice":true,"choiceText":"alternative question"' : ""}}]}`;
+{"sectionA":[{"number":1,"text":"...","marks":${sectionAMarks},"co":"CO1","bloom":"K1","unit":"Unit 1"}],"sectionB":[{"number":1,"text":"...","marks":${sectionBMarks},"co":"CO1","bloom":"K3","unit":"Unit 1"${paperType === "model" ? ',"hasChoice":true,"choiceText":"..."' : ""}}]}`;
 
       const result = await generateWithGemini(prompt, "generate");
       setPaperData(result);
@@ -261,6 +254,13 @@ JSON: {"answers":[{"questionNumber":1,"section":"A","answer":"• point1\\n• p
           branch={branch}
           examDate={examDate}
           teacherName={user?.full_name || ""}
+          onRegenerate={(section, qNumber, isChoiceB) => {
+            toast.info("Regeneration is coming soon for analyzed papers!");
+          }}
+          onSplit={(section, qNumber, isChoiceB, partsCount, marksArr) => {
+            toast.info("Splitting is coming soon for analyzed papers!");
+          }}
+          onUpdatePaper={(newData) => setPaperData(newData)}
         />
       </div>
     );

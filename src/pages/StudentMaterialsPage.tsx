@@ -31,7 +31,7 @@ export default function StudentMaterialsPage() {
                     <p className="text-xs text-muted-foreground mt-2 line-clamp-3">{note.syllabus_content}</p>
                   )}
                   {note.file_url && (
-                    <a href={note.file_url.startsWith('http') ? note.file_url : `https://ai-qp-generation.onrender.com${note.file_url}`} target="_blank" rel="noopener noreferrer">
+                    <a href={note.file_url.startsWith('http') ? note.file_url : `http://localhost:5000${note.file_url}`} target="_blank" rel="noopener noreferrer">
                       <Button variant="outline" size="sm" className="mt-2">
                         <Download className="h-3 w-3 mr-1" /> {note.file_name || "Download"}
                       </Button>

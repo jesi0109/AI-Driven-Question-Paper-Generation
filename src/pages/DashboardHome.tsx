@@ -260,7 +260,7 @@ export default function DashboardHome() {
                         className="text-xs" 
                         onClick={() => {
                           if (note.file_url) {
-                            const url = note.file_url.startsWith('http') ? note.file_url : `https://ai-qp-generation.onrender.com${note.file_url}`;
+                            const url = note.file_url.startsWith('http') ? note.file_url : `http://localhost:5000${note.file_url}`;
                             window.open(url, '_blank');
                           }
                         }}

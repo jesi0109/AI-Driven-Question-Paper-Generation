@@ -429,6 +429,41 @@ app.post('/api/generate-questions', authenticateToken, async (req, res) => {
   }
 });
 
+// Media OCR Extraction Endpoint
+app.post('/api/extract-text', authenticateToken, async (req, res) => {
+  const { base64, mimeType } = req.body;
+  const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+
+  if (!GEMINI_API_KEY) return res.status(500).json({ error: 'GEMINI_API_KEY not configured' });
+
+  try {
+    const aiResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_API_KEY}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { text: "Extract ALL question paper text from this document. List every question with its number, marks, and full text. Be complete and accurate. Return ONLY the text content." },
+            { inlineData: { mimeType, data: base64 } }
+          ]
+        }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 2048 }
+      }),
+    });
+
+    if (!aiResponse.ok) {
+      const errText = await aiResponse.text();
+      return res.status(aiResponse.status).json({ error: `OCR Failed: ${errText}` });
+    }
+
+    const data = await aiResponse.json();
+    const result = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    res.json({ result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Basic chat route removed to align with stateless Supabase AI unless chat history table explicitly required.
 
 // Start Server

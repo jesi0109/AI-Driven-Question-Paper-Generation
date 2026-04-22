@@ -31,8 +31,9 @@ export default function UploadNotesPage() {
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file || !user) {
-      toast.error("Please select a file first");
+    if (!user) return;
+    if (!file && !syllabusContent.trim()) {
+      toast.error("Please provide either syllabus content or upload a notes file");
       return;
     }
 
@@ -49,20 +50,11 @@ export default function UploadNotesPage() {
       formData.append('unit', unit);
       formData.append('chapter', chapter);
       formData.append('syllabus_content', syllabusContent);
-      formData.append('file', file);
-      const token = localStorage.getItem("auth_token");
-      const res = await fetch("https://ai-qp-generation.onrender.com/api/notes", {
+      if (file) formData.append('file', file);
+      await apiFetch('/notes', {
         method: 'POST',
-        headers: {
-          "Authorization": `Bearer ${token}`
-        },
         body: formData,
       });
-
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.error || "Upload failed");
-      }
 
       // Refresh notes list in background
       queryClient.invalidateQueries({ queryKey: ["notes"] });
@@ -152,7 +144,7 @@ export default function UploadNotesPage() {
             </div>
 
             <Button type="submit" className="w-full gradient-primary text-primary-foreground" disabled={uploading || !subject || !unit}>
-              {uploading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Uploading...</> : "Upload Notes"}
+              {uploading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Processing...</> : "Upload Syllabus / Notes"}
             </Button>
           </form>
         </CardContent>
@@ -179,7 +171,7 @@ export default function UploadNotesPage() {
                     
                     <div className="flex items-center gap-2 mt-3">
                       {note.file_url && (
-                        <a href={note.file_url.startsWith('http') ? note.file_url : `https://ai-qp-generation.onrender.com${note.file_url}`} target="_blank" rel="noopener noreferrer" className="flex-1">
+                        <a href={note.file_url.startsWith('http') ? note.file_url : `http://localhost:5000${note.file_url}`} target="_blank" rel="noopener noreferrer" className="flex-1">
                           <Button variant="outline" size="sm" className="w-full">
                             <Download className="h-3 w-3 mr-1" /> Download
                           </Button>

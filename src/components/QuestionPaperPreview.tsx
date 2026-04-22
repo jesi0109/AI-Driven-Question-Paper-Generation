@@ -1,23 +1,15 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Download } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Download, RefreshCw, Scissors } from "lucide-react";
 import { toast } from "sonner";
 
-interface Question {
-  number: number;
-  text: string;
-  marks: number;
-  co: string;
-  bloom: string;
-  unit: string;
-  hasChoice?: boolean;
-  choiceText?: string;
-}
+import { Question, PaperData, QuestionPart } from "@/pages/GeneratePaperPage";
 
-interface PaperData {
-  sectionA: Question[];
-  sectionB: Question[];
-}
+
 
 interface Props {
   paperType: "unit" | "model";
@@ -34,6 +26,11 @@ interface Props {
   branch?: string;
   examDate?: string;
   teacherName?: string;
+  onRegenerate: (section: 'sectionA' | 'sectionB', qNumber: number, isChoiceB?: boolean) => void;
+  onSplit: (section: 'sectionA' | 'sectionB', qNumber: number, isChoiceB: boolean, partsCount: number, marksArr: number[]) => void;
+  onUpdatePaper: (newData: PaperData) => void;
+  coDescriptions?: Record<string, string>;
+  selectedUnits?: string[];
 }
 
 const bc = "1px solid black";
@@ -42,10 +39,62 @@ const cc: React.CSSProperties = { ...cs, textAlign: "center" };
 
 export default function QuestionPaperPreview({
   paperType, subject, subjectCode, collegeName, department, paperData, answerKey,
-  semester, academicYear, examTitle, credits, branch, examDate, teacherName
+  semester, academicYear, examTitle, credits, branch, examDate, teacherName,
+  onRegenerate, onSplit, onUpdatePaper, coDescriptions, selectedUnits
 }: Props) {
   const paperRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
+
+  const [activeMenu, setActiveMenu] = useState<{ section: 'sectionA' | 'sectionB', qNumber: number, isChoiceB: boolean } | null>(null);
+  const [isSplitDialogOpen, setIsSplitDialogOpen] = useState(false);
+  const [splitParts, setSplitParts] = useState<number>(2);
+  const [marksArr, setMarksArr] = useState<number[]>([4, 4]);
+
+  const handleQuestionClick = (section: 'sectionA' | 'sectionB', qNumber: number, isChoiceB: boolean = false) => {
+    setActiveMenu({ section, qNumber, isChoiceB });
+  };
+
+  const handleSplit = () => {
+    if (!activeMenu) return;
+    
+    // Default marks distribution
+    const totalMarks = activeMenu.section === 'sectionA' ? 2 : (paperType === 'unit' ? 8 : 16);
+    let initialMarks = [];
+    if (splitParts === 2) {
+      initialMarks = [Math.floor(totalMarks/2), totalMarks - Math.floor(totalMarks/2)];
+    } else {
+      const part = Math.floor(totalMarks/3);
+      initialMarks = [part, part, totalMarks - part*2];
+    }
+    
+    setMarksArr(initialMarks);
+    setIsSplitDialogOpen(true);
+  };
+
+  const confirmSplit = () => {
+    if (!activeMenu || !paperData) return;
+
+    const sum = marksArr.reduce((a, b) => a + b, 0);
+    const targetMarks = activeMenu.section === 'sectionA' ? 2 : (paperType === 'unit' ? 8 : 16);
+    
+    if (sum !== targetMarks) {
+      toast.error(`Total marks must sum up to ${targetMarks}. Currently: ${sum}`);
+      return;
+    }
+
+    const { section, qNumber, isChoiceB } = activeMenu;
+    const newData = { ...paperData };
+
+    if (section === 'sectionA') {
+      newData.sectionA = newData.sectionA.map(q => q.number === qNumber ? { ...q, marks: targetMarks } : q);
+    } else {
+      newData.sectionB = newData.sectionB.map(q => q.number === qNumber ? { ...q, marks: targetMarks } : q);
+    }
+
+    onSplit(section, qNumber, isChoiceB, splitParts, marksArr);
+    setIsSplitDialogOpen(false);
+    setActiveMenu(null);
+  };
 
   const formatDate = (dateVal?: string) => {
     if (!dateVal) return new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
@@ -172,13 +221,38 @@ export default function QuestionPaperPreview({
   };
 
   // Render a question row (no borders, just aligned text)
-  const renderQuestion = (q: Question, displayNum: number) => (
-    <div key={`q-${displayNum}`} style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}>
+  const renderQuestion = (q: Question, displayNum: number, section: 'sectionA' | 'sectionB' = 'sectionA') => (
+    <div 
+      key={`q-${displayNum}`} 
+      onClick={() => handleQuestionClick(section, q.number)}
+      className="hover:bg-blue-50/50 cursor-pointer transition-colors group relative"
+      style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}
+    >
       <span style={{ width: "40px", flexShrink: 0, textAlign: "center" }}>{displayNum}</span>
-      <span style={{ flex: 1, paddingRight: "10px" }}>{q.text}</span>
+      <div style={{ flex: 1, paddingRight: "10px" }}>
+        {q.subPartsA && q.subPartsA.length > 0 ? (
+          <div className="space-y-1">
+            <div className="mb-1">{q.text}</div>
+            {q.subPartsA.map((sp, i) => (
+              <div key={i} className="flex items-start pl-4 text-[13px]">
+                <span className="shrink-0 mr-1">{sp.part}</span>
+                <span className="flex-1 mr-2">{sp.text}</span>
+                <span className="italic shrink-0 pr-2">({sp.marks})</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          q.text
+        )}
+      </div>
       <span style={{ width: "55px", flexShrink: 0, textAlign: "center" }}>{q.marks}.0</span>
       <span style={{ width: "50px", flexShrink: 0, textAlign: "center" }}>{q.co}</span>
-      <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom.replace("K", "")}</span>
+      <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom}</span>
+      
+      {/* Interaction Icons (visible on hover) */}
+      <div className="absolute right-0 top-0 hidden group-hover:flex gap-1 p-1 bg-white border rounded shadow-sm no-print">
+        <RefreshCw className="h-3.5 w-3.5 text-blue-600" />
+      </div>
     </div>
   );
 
@@ -295,27 +369,70 @@ export default function QuestionPaperPreview({
             const displayNum = paperData.sectionA.length + q.number;
             return (
               <div key={`b-${q.number}`} data-aq>
-                {/* Show (a) label if question has choice */}
-                <div style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}>
+                {/* Choice A */}
+                <div 
+                  onClick={() => handleQuestionClick('sectionB', q.number, false)}
+                  className="hover:bg-blue-50/50 cursor-pointer transition-colors group relative"
+                  style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}
+                >
                   <span style={{ width: "40px", flexShrink: 0, textAlign: "center" }}>{displayNum}</span>
-                  <span style={{ flex: 1, paddingRight: "10px" }}>
-                    {q.hasChoice && <strong>(A) </strong>}{q.text}
-                  </span>
+                  <div style={{ flex: 1, paddingRight: "10px" }}>
+                    {paperType === "model" && <span style={{ fontWeight: "bold" }}>(A) </span>}
+                    {q.subPartsA && q.subPartsA.length > 0 ? (
+                      <div className="inline-block w-full align-top">
+                        <div className="mb-1">{q.text}</div>
+                        {q.subPartsA.map((sp, i) => (
+                          <div key={i} className="flex items-start pl-4 text-[13px]">
+                            <span className="shrink-0 mr-1">{sp.part}</span>
+                            <span className="flex-1 mr-2">{sp.text}</span>
+                            <span className="italic shrink-0 pr-2">({sp.marks})</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      q.text
+                    )}
+                  </div>
                   <span style={{ width: "55px", flexShrink: 0, textAlign: "center" }}>{q.marks}.0</span>
                   <span style={{ width: "50px", flexShrink: 0, textAlign: "center" }}>{q.co}</span>
-                  <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom.replace("K", "")}</span>
+                  <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom}</span>
+                  <div className="absolute right-0 top-0 hidden group-hover:flex gap-1 p-1 bg-white border rounded shadow-sm no-print">
+                    <RefreshCw className="h-3.5 w-3.5 text-blue-600" />
+                  </div>
                 </div>
+
                 {q.hasChoice && q.choiceText && (
                   <>
                     <div style={{ textAlign: "center", fontWeight: "bold", fontSize: "12px", padding: "2px 0" }}>OR</div>
-                    <div style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}>
+                    <div 
+                      onClick={() => handleQuestionClick('sectionB', q.number, true)}
+                      className="hover:bg-blue-50/50 cursor-pointer transition-colors group relative"
+                      style={{ display: "flex", alignItems: "flex-start", padding: "6px 0", fontSize: "14px", lineHeight: 1.6 }}
+                    >
                       <span style={{ width: "40px", flexShrink: 0 }}></span>
-                      <span style={{ flex: 1, paddingRight: "10px" }}>
-                        <strong>(B) </strong>{q.choiceText}
-                      </span>
+                      <div style={{ flex: 1, paddingRight: "10px" }}>
+                        {paperType === "model" && <span style={{ fontWeight: "bold" }}>(B) </span>}
+                        {q.subPartsB && q.subPartsB.length > 0 ? (
+                          <div className="inline-block w-full align-top">
+                            <div className="mb-1">{q.choiceText}</div>
+                            {q.subPartsB.map((sp, i) => (
+                              <div key={i} className="flex items-start pl-4 text-[13px]">
+                                <span className="shrink-0 mr-1">{sp.part}</span>
+                                <span className="flex-1 mr-2">{sp.text}</span>
+                                <span className="italic shrink-0 pr-2">({sp.marks})</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          q.choiceText
+                        )}
+                      </div>
                       <span style={{ width: "55px", flexShrink: 0, textAlign: "center" }}>{q.marks}.0</span>
                       <span style={{ width: "50px", flexShrink: 0, textAlign: "center" }}>{q.co}</span>
-                      <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom.replace("K", "")}</span>
+                      <span style={{ width: "35px", flexShrink: 0, textAlign: "center" }}>{q.bloom}</span>
+                      <div className="absolute right-0 top-0 hidden group-hover:flex gap-1 p-1 bg-white border rounded shadow-sm no-print">
+                        <RefreshCw className="h-3.5 w-3.5 text-blue-600" />
+                      </div>
                     </div>
                   </>
                 )}
@@ -329,22 +446,18 @@ export default function QuestionPaperPreview({
 
         {/* CO: Course Outcomes - dynamic based on COs used */}
         {(() => {
-          const coDesc: Record<string, string> = {
-            "CO1": "Demonstrate the applications of basic concepts of an algorithm and counting principles in combinatorial mathematics.",
-            "CO2": "Acquaint with the graph theory concepts which serves as the base for the real time applications in network analysis.",
-            "CO3": "Expertise the knowledge of logics helps to verify the correctness of computer programs and to draw conclusions from scientific experiments.",
-            "CO4": "Internalize the abstract algebraic structures which provide the ability to deal the theory of sequential machines, formal languages and syntactic analysis.",
-            "CO5": "Apply the concept of Lattices and Boolean algebra.",
-          };
           const usedCOs = Array.from(new Set([
             ...paperData.sectionA.map(q => q.co),
             ...paperData.sectionB.map(q => q.co),
           ])).sort();
+          
           return (
             <div style={{ fontSize: "14px", textAlign: "left", lineHeight: 1.6, wordWrap: "break-word", overflowWrap: "break-word", marginLeft: "40px" }}>
-              <p style={{ fontWeight: "bold", marginBottom: "4px", fontSize: "15px" }}>CO: Course Outcomes</p>
+              <p style={{ fontWeight: "bold", marginBottom: "6px", fontSize: "15px", textTransform: "uppercase" }}>CO: Course Outcomes</p>
               {usedCOs.map(co => (
-                <p key={co} style={{ paddingLeft: "15px", margin: "3px 0" }}>&#8226; {co}: {coDesc[co] || `Course Outcome ${co.replace("CO", "")}`}</p>
+                <p key={co} style={{ paddingLeft: "15px", margin: "4px 0", fontSize: "13.5px" }}>
+                  <strong>{co}:</strong> {coDescriptions?.[co] || `Analyze theoretical foundations and practical applications of ${subject} ${co.replace("CO", "Unit ")}`}
+                </p>
               ))}
             </div>
           );
@@ -407,6 +520,84 @@ export default function QuestionPaperPreview({
           ))}
         </div>
       )}
+      {/* Interaction Dialogs */}
+      <Dialog open={!!activeMenu} onOpenChange={(open) => !open && setActiveMenu(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Question Options</DialogTitle>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-4 py-4">
+            <Button 
+              variant="outline" 
+              className="flex flex-col h-24 gap-2"
+              onClick={() => {
+                if (activeMenu) onRegenerate(activeMenu.section, activeMenu.qNumber, activeMenu.isChoiceB);
+                setActiveMenu(null);
+              }}
+            >
+              <RefreshCw className="h-6 w-6 text-blue-500" />
+              <span>Regenerate</span>
+            </Button>
+            <Button 
+              variant="outline" 
+              className="flex flex-col h-24 gap-2"
+              onClick={handleSplit}
+            >
+              <Scissors className="h-6 w-6 text-orange-500" />
+              <span>Split Question</span>
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isSplitDialogOpen} onOpenChange={setIsSplitDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Split Question</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label>Number of parts</Label>
+              <Select value={String(splitParts)} onValueChange={(v) => {
+                const count = parseInt(v);
+                setSplitParts(count);
+                const totalMarks = activeMenu?.section === 'sectionA' ? 2 : (paperType === 'unit' ? 8 : 16);
+                if (count === 2) setMarksArr([Math.floor(totalMarks/2), totalMarks - Math.floor(totalMarks/2)]);
+                else setMarksArr([Math.floor(totalMarks/3), Math.floor(totalMarks/3), totalMarks - Math.floor(totalMarks/3)*2]);
+              }}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="2">2 Parts</SelectItem>
+                  <SelectItem value="3">3 Parts</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-3">
+              <Label>Distribute Marks (Total: {activeMenu?.section === 'sectionA' ? 2 : (paperType === 'unit' ? 8 : 16)})</Label>
+              <div className="flex gap-2">
+                {marksArr.map((m, i) => (
+                  <div key={i} className="flex-1 space-y-1">
+                    <Label className="text-[10px]">Part {i+1}</Label>
+                    <Input 
+                      type="number" 
+                      value={m} 
+                      onChange={(e) => {
+                        const newMarks = [...marksArr];
+                        newMarks[i] = parseInt(e.target.value) || 0;
+                        setMarksArr(newMarks);
+                      }} 
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button onClick={confirmSplit} className="w-full">Split Now</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
